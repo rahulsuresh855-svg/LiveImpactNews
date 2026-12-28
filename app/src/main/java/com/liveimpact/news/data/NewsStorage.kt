@@ -4,6 +4,7 @@ import android.content.Context
 import com.liveimpact.news.domain.ImpactLevel
 import com.liveimpact.news.domain.NewsArticle
 import com.liveimpact.news.domain.NewsCategory
+import com.liveimpact.news.domain.NewsSourceFeed
 import com.liveimpact.news.domain.RefreshInterval
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,33 +12,200 @@ import org.json.JSONObject
 class NewsStorage(context: Context) {
 
     private val prefs = context.getSharedPreferences("live_impact_news_prefs", Context.MODE_PRIVATE)
+    private val lock = Any()
 
     fun saveArticles(articles: List<NewsArticle>) {
-        val array = JSONArray()
-        articles.take(150).forEach { article ->
-            val obj = JSONObject().apply {
-                put("id", article.id)
-                put("title", article.title)
-                put("summary", article.summary)
-                put("url", article.url)
-                put("sourceName", article.sourceName)
-                put("category", article.category.name)
-                put("publishedAtMillis", article.publishedAtMillis)
-                put("impactLevel", article.impactLevel.name)
-                put("impactScore", article.impactScore)
-                put("impactReason", article.impactReason)
-            }
-            array.put(obj)
+        synchronized(lock) {
+            prefs.edit()
+                .putString(KEY_CACHED_ARTICLES, encodeArticles(articles.take(180)).toString())
+                .putLong(KEY_LAST_SYNC_MILLIS, System.currentTimeMillis())
+                .apply()
         }
-        prefs.edit()
-            .putString(KEY_CACHED_ARTICLES, array.toString())
-            .putLong(KEY_LAST_SYNC_MILLIS, System.currentTimeMillis())
-            .apply()
     }
 
     fun loadCachedArticles(): List<NewsArticle> {
-        val raw = prefs.getString(KEY_CACHED_ARTICLES, null) ?: return emptyList()
-        val bookmarks = getBookmarkedIds()
+        synchronized(lock) {
+            val bookmarks = getBookmarkedIdsLocked()
+            val cached = decodeArticles(prefs.getString(KEY_CACHED_ARTICLES, null), bookmarks)
+            val savedBookmarks = decodeArticles(prefs.getString(KEY_BOOKMARKED_ARTICLES, null), bookmarks)
+            val byId = LinkedHashMap<String, NewsArticle>()
+            cached.forEach { byId[it.id] = it }
+            savedBookmarks.forEach { if (bookmarks.contains(it.id)) byId.putIfAbsent(it.id, it) }
+            return byId.values.sortedByDescending { it.publishedAtMillis }
+        }
+    }
+
+    fun getLastSyncMillis(): Long = prefs.getLong(KEY_LAST_SYNC_MILLIS, 0L)
+
+    fun getBookmarkedIds(): Set<String> = synchronized(lock) { getBookmarkedIdsLocked() }
+
+    private fun getBookmarkedIdsLocked(): Set<String> =
+        prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.toSet() ?: emptySet()
+
+    fun toggleBookmark(article: NewsArticle): Set<String> {
+        synchronized(lock) {
+            val current = getBookmarkedIdsLocked().toMutableSet()
+            val savedMap = decodeArticles(prefs.getString(KEY_BOOKMARKED_ARTICLES, null), current)
+                .associateBy { it.id }
+                .toMutableMap()
+
+            if (current.add(article.id)) {
+                savedMap[article.id] = article.copy(isBookmarked = true)
+            } else {
+                current.remove(article.id)
+                savedMap.remove(article.id)
+            }
+
+            prefs.edit()
+                .putStringSet(KEY_BOOKMARKS, current)
+                .putString(KEY_BOOKMARKED_ARTICLES, encodeArticles(savedMap.values.toList()).toString())
+                .apply()
+            return current
+        }
+    }
+
+    fun getNotifiedIds(): Set<String> {
+        synchronized(lock) {
+            val raw = prefs.getString(KEY_NOTIFIED_ORDERED, null) ?: return emptySet()
+            return try {
+                val array = JSONArray(raw)
+                buildSet {
+                    for (i in 0 until array.length()) {
+                        add(array.getString(i))
+                    }
+                }
+            } catch (_: Exception) {
+                emptySet()
+            }
+        }
+    }
+
+    fun markNotified(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        synchronized(lock) {
+            val ordered = mutableListOf<String>()
+            val raw = prefs.getString(KEY_NOTIFIED_ORDERED, null)
+            if (!raw.isNullOrBlank()) {
+                try {
+                    val array = JSONArray(raw)
+                    for (i in 0 until array.length()) {
+                        ordered.add(array.getString(i))
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            val existing = ordered.toMutableSet()
+            ids.forEach { id ->
+                if (existing.add(id)) ordered.add(id)
+            }
+            val trimmed = if (ordered.size > 250) ordered.takeLast(250) else ordered
+            val out = JSONArray()
+            trimmed.forEach { out.put(it) }
+            prefs.edit().putString(KEY_NOTIFIED_ORDERED, out.toString()).apply()
+        }
+    }
+
+    fun getCustomFeeds(): List<NewsSourceFeed> {
+        synchronized(lock) {
+            val raw = prefs.getString(KEY_CUSTOM_FEEDS, null) ?: return emptyList()
+            return try {
+                val array = JSONArray(raw)
+                buildList {
+                    for (i in 0 until array.length()) {
+                        val obj = array.getJSONObject(i)
+                        add(
+                            NewsSourceFeed(
+                                id = obj.getString("id"),
+                                name = obj.getString("name"),
+                                url = obj.getString("url"),
+                                defaultCategory = NewsCategory.entries.find {
+                                    it.name == obj.optString("category")
+                                } ?: NewsCategory.GENERAL,
+                                authorityWeight = obj.optInt("weight", 9)
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    fun addCustomFeed(feed: NewsSourceFeed) {
+        synchronized(lock) {
+            val updated = (getCustomFeeds().filterNot { it.url == feed.url } + feed)
+            saveCustomFeedsLocked(updated)
+        }
+    }
+
+    fun removeCustomFeed(feedId: String) {
+        synchronized(lock) {
+            val updated = getCustomFeeds().filterNot { it.id == feedId }
+            saveCustomFeedsLocked(updated)
+        }
+    }
+
+    private fun saveCustomFeedsLocked(feeds: List<NewsSourceFeed>) {
+        val array = JSONArray()
+        feeds.forEach { feed ->
+            array.put(
+                JSONObject().apply {
+                    put("id", feed.id)
+                    put("name", feed.name)
+                    put("url", feed.url)
+                    put("category", feed.defaultCategory.name)
+                    put("weight", feed.authorityWeight)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_CUSTOM_FEEDS, array.toString()).apply()
+    }
+
+    fun getRefreshInterval(): RefreshInterval {
+        val name = prefs.getString(KEY_REFRESH_INTERVAL, RefreshInterval.NORMAL.name)
+        return RefreshInterval.entries.find { it.name == name } ?: RefreshInterval.NORMAL
+    }
+
+    fun setRefreshInterval(interval: RefreshInterval) {
+        prefs.edit().putString(KEY_REFRESH_INTERVAL, interval.name).apply()
+    }
+
+    fun isDarkMode(): Boolean = prefs.getBoolean(KEY_DARK_MODE, true)
+
+    fun setDarkMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DARK_MODE, enabled).apply()
+    }
+
+    fun isHighImpactAlertsEnabled(): Boolean = prefs.getBoolean(KEY_ALERTS_ENABLED, true)
+
+    fun setHighImpactAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ALERTS_ENABLED, enabled).apply()
+    }
+
+    private fun encodeArticles(articles: List<NewsArticle>): JSONArray {
+        val array = JSONArray()
+        articles.forEach { article ->
+            array.put(
+                JSONObject().apply {
+                    put("id", article.id)
+                    put("title", article.title)
+                    put("summary", article.summary)
+                    put("url", article.url)
+                    put("sourceName", article.sourceName)
+                    put("category", article.category.name)
+                    put("publishedAtMillis", article.publishedAtMillis)
+                    put("impactLevel", article.impactLevel.name)
+                    put("impactScore", article.impactScore)
+                    put("impactReason", article.impactReason)
+                }
+            )
+        }
+        return array
+    }
+
+    private fun decodeArticles(raw: String?, bookmarks: Set<String>): List<NewsArticle> {
+        if (raw.isNullOrBlank()) return emptyList()
         return try {
             val array = JSONArray(raw)
             buildList {
@@ -68,55 +236,13 @@ class NewsStorage(context: Context) {
         }
     }
 
-    fun getLastSyncMillis(): Long = prefs.getLong(KEY_LAST_SYNC_MILLIS, 0L)
-
-    fun getBookmarkedIds(): Set<String> =
-        prefs.getStringSet(KEY_BOOKMARKS, emptySet()) ?: emptySet()
-
-    fun toggleBookmark(articleId: String): Set<String> {
-        val current = getBookmarkedIds().toMutableSet()
-        if (!current.add(articleId)) {
-            current.remove(articleId)
-        }
-        prefs.edit().putStringSet(KEY_BOOKMARKS, current).apply()
-        return current
-    }
-
-    fun getNotifiedIds(): Set<String> =
-        prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet()) ?: emptySet()
-
-    fun markNotified(ids: Collection<String>) {
-        if (ids.isEmpty()) return
-        val updated = (getNotifiedIds() + ids).toList().takeLast(200).toSet()
-        prefs.edit().putStringSet(KEY_NOTIFIED_IDS, updated).apply()
-    }
-
-    fun getRefreshInterval(): RefreshInterval {
-        val name = prefs.getString(KEY_REFRESH_INTERVAL, RefreshInterval.NORMAL.name)
-        return RefreshInterval.entries.find { it.name == name } ?: RefreshInterval.NORMAL
-    }
-
-    fun setRefreshInterval(interval: RefreshInterval) {
-        prefs.edit().putString(KEY_REFRESH_INTERVAL, interval.name).apply()
-    }
-
-    fun isDarkMode(): Boolean = prefs.getBoolean(KEY_DARK_MODE, true)
-
-    fun setDarkMode(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_DARK_MODE, enabled).apply()
-    }
-
-    fun isHighImpactAlertsEnabled(): Boolean = prefs.getBoolean(KEY_ALERTS_ENABLED, true)
-
-    fun setHighImpactAlertsEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_ALERTS_ENABLED, enabled).apply()
-    }
-
     companion object {
         private const val KEY_CACHED_ARTICLES = "cached_articles"
+        private const val KEY_BOOKMARKED_ARTICLES = "bookmarked_articles"
         private const val KEY_LAST_SYNC_MILLIS = "last_sync_millis"
         private const val KEY_BOOKMARKS = "bookmarked_ids"
-        private const val KEY_NOTIFIED_IDS = "notified_ids"
+        private const val KEY_NOTIFIED_ORDERED = "notified_ids_ordered"
+        private const val KEY_CUSTOM_FEEDS = "custom_feeds"
         private const val KEY_REFRESH_INTERVAL = "refresh_interval"
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_ALERTS_ENABLED = "high_impact_alerts"

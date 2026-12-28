@@ -57,4 +57,35 @@ class ImpactClassifierTest {
         assertEquals(ImpactLevel.LOW, assessment.level)
         assertTrue(assessment.score < 38)
     }
+
+    @Test
+    fun `substring false positives like award software orbit and said do not inflate to HIGH`() {
+        val now = 1_700_000_000_000L
+        val assessment = ImpactClassifier.classify(
+            title = "Software award winners announced as couple said orbit looks forward",
+            summary = "Olive oil and stuffed peppers featured in default recipe guide.",
+            category = NewsCategory.GENERAL,
+            sourceAuthorityWeight = 10,
+            publishedAtMillis = now - 10 * 60_000L,
+            nowMillis = now
+        )
+
+        assertEquals(ImpactLevel.LOW, assessment.level)
+    }
+
+    @Test
+    fun `de-escalating headline dampens high impact score`() {
+        val now = 1_700_000_000_000L
+        val assessment = ImpactClassifier.classify(
+            title = "No recession expected as inflation fears ease, economists say",
+            summary = "Analysts noted recession risks have been ruled out for now.",
+            category = NewsCategory.MARKETS,
+            sourceAuthorityWeight = 10,
+            publishedAtMillis = now - 60 * 60_000L,
+            nowMillis = now
+        )
+
+        assertTrue(assessment.level != ImpactLevel.HIGH)
+        assertTrue(assessment.reason.contains("De-escalating"))
+    }
 }

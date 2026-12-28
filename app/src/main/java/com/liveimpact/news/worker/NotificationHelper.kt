@@ -18,6 +18,7 @@ import com.liveimpact.news.domain.NewsArticle
 object NotificationHelper {
 
     const val CHANNEL_ID = "high_impact_news_channel"
+    const val EXTRA_ARTICLE_ID = "extra_article_id"
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -46,7 +47,8 @@ object NotificationHelper {
         ensureChannel(context)
 
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_ARTICLE_ID, article.id)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,

@@ -1,5 +1,6 @@
 package com.liveimpact.news.data
 
+import android.content.Context
 import com.liveimpact.news.domain.NewsArticle
 import com.liveimpact.news.domain.NewsCategory
 import com.liveimpact.news.domain.NewsSourceFeed
@@ -7,22 +8,38 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Cache
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+
+data class FeedHealth(
+    val name: String,
+    val isOk: Boolean,
+    val articleCount: Int,
+    val error: String? = null
+)
 
 data class FetchResult(
     val articles: List<NewsArticle>,
     val syncedSources: Int,
     val totalSources: Int,
     val fetchedAtMillis: Long,
-    val fromCacheOnly: Boolean
+    val fromCacheOnly: Boolean,
+    val feedHealth: List<FeedHealth> = emptyList()
 )
 
 class LiveNewsRepository(
     private val storage: NewsStorage,
-    private val client: OkHttpClient = defaultOkHttpClient()
+    private val client: OkHttpClient
 ) {
 
     val defaultFeeds: List<NewsSourceFeed> = listOf(
@@ -70,72 +87,118 @@ class LiveNewsRepository(
         )
     )
 
+    fun allFeeds(): List<NewsSourceFeed> = defaultFeeds + storage.getCustomFeeds()
+
     suspend fun fetchLiveNews(): FetchResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val bookmarks = storage.getBookmarkedIds()
+        val feeds = allFeeds()
+        val previousCached = storage.loadCachedArticles()
 
         val perFeedResults = coroutineScope {
-            defaultFeeds.map { feed ->
+            feeds.map { feed ->
                 async {
-                    fetchSingleFeed(feed, now)
+                    feed to fetchSingleFeed(feed, now)
                 }
             }.awaitAll()
         }
 
-        val successfulFeeds = perFeedResults.count { it.isSuccess }
-        val combined = perFeedResults
-            .flatMap { it.getOrDefault(emptyList()) }
-            .distinctBy { it.title.lowercase().trim() }
-            .sortedByDescending { it.publishedAtMillis }
-            .map { it.copy(isBookmarked = bookmarks.contains(it.id)) }
+        val healthList = perFeedResults.map { (feed, res) ->
+            res.fold(
+                onSuccess = { list -> FeedHealth(feed.name, isOk = true, articleCount = list.size) },
+                onFailure = { err -> FeedHealth(feed.name, isOk = false, articleCount = 0, error = err.message) }
+            )
+        }
 
-        if (combined.isNotEmpty()) {
-            storage.saveArticles(combined)
+        val successfulFeeds = perFeedResults.count { it.second.isSuccess }
+        val failedSourceNames = perFeedResults.filter { it.second.isFailure }.map { it.first.name }.toSet()
+
+        val freshArticles = perFeedResults.flatMap { it.second.getOrDefault(emptyList()) }
+
+        if (freshArticles.isNotEmpty()) {
+            // Preserve cached articles from temporarily failed feeds + bookmarked items
+            val preservedFromFailed = previousCached.filter {
+                failedSourceNames.contains(it.sourceName) || bookmarks.contains(it.id)
+            }
+            val merged = (freshArticles + preservedFromFailed)
+                .distinctBy { it.id }
+                .distinctBy { it.title.lowercase().trim() }
+                .sortedByDescending { it.publishedAtMillis }
+                .map { it.copy(isBookmarked = bookmarks.contains(it.id)) }
+
+            storage.saveArticles(merged)
             FetchResult(
-                articles = combined,
+                articles = merged,
                 syncedSources = successfulFeeds,
-                totalSources = defaultFeeds.size,
+                totalSources = feeds.size,
                 fetchedAtMillis = now,
-                fromCacheOnly = false
+                fromCacheOnly = false,
+                feedHealth = healthList
             )
         } else {
-            val cached = storage.loadCachedArticles()
             FetchResult(
-                articles = cached,
+                articles = previousCached,
                 syncedSources = 0,
-                totalSources = defaultFeeds.size,
+                totalSources = feeds.size,
                 fetchedAtMillis = storage.getLastSyncMillis().takeIf { it > 0L } ?: now,
-                fromCacheOnly = true
+                fromCacheOnly = true,
+                feedHealth = healthList
             )
         }
     }
 
     fun loadCached(): List<NewsArticle> = storage.loadCachedArticles()
 
-    private fun fetchSingleFeed(feed: NewsSourceFeed, nowMillis: Long): Result<List<NewsArticle>> {
-        return try {
-            val request = Request.Builder()
-                .url(feed.url)
-                .header("User-Agent", "LiveImpactNews/1.0 (Android)")
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return Result.failure(IllegalStateException("HTTP ${response.code} for ${feed.name}"))
+    private suspend fun fetchSingleFeed(feed: NewsSourceFeed, nowMillis: Long): Result<List<NewsArticle>> {
+        val request = Request.Builder()
+            .url(feed.url)
+            .header("User-Agent", "LiveImpactNews/1.1 (Android)")
+            .build()
+
+        return suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(Result.failure(e))
                 }
-                val body = response.body?.string().orEmpty()
-                if (body.isBlank()) {
-                    return Result.failure(IllegalStateException("Empty body for ${feed.name}"))
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        if (!res.isSuccessful) {
+                            if (cont.isActive) {
+                                cont.resume(Result.failure(IllegalStateException("HTTP ${res.code}")))
+                            }
+                            return
+                        }
+                        val bodyBytes = res.body?.source()?.let { source ->
+                            source.request(MAX_FEED_BYTES + 1)
+                            val size = minOf(source.buffer.size, MAX_FEED_BYTES)
+                            source.buffer.clone().readByteArray(size)
+                        }
+                        val body = bodyBytes?.toString(Charsets.UTF_8).orEmpty()
+                        if (body.isBlank()) {
+                            if (cont.isActive) {
+                                cont.resume(Result.failure(IllegalStateException("Empty feed")))
+                            }
+                            return
+                        }
+                        val parsed = RssNewsParser.parse(body, feed, nowMillis)
+                        if (cont.isActive) cont.resume(Result.success(parsed))
+                    }
                 }
-                Result.success(RssNewsParser.parse(body, feed, nowMillis))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
+            })
         }
     }
 
     companion object {
-        fun defaultOkHttpClient(): OkHttpClient {
+        private const val MAX_FEED_BYTES = 2L * 1024L * 1024L // 2 MB cap per feed
+
+        fun createSharedOkHttpClient(context: Context): OkHttpClient {
+            val cacheDir = File(context.cacheDir, "http_rss_cache")
+            val cache = Cache(cacheDir, 10L * 1024L * 1024L)
             return OkHttpClient.Builder()
+                .cache(cache)
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
                 .build()

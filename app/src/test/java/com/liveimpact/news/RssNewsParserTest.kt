@@ -51,7 +51,7 @@ class RssNewsParserTest {
     }
 
     @Test
-    fun `parses Atom entries and truncates long summaries to 60 words`() {
+    fun `parses Atom entries preferring rel alternate and truncates to 60 words`() {
         val longBody = (1..80).joinToString(" ") { "word$it" }
         val xml = """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -59,7 +59,8 @@ class RssNewsParserTest {
               <entry>
                 <title>Semiconductor merger talks advance</title>
                 <summary>$longBody</summary>
-                <link href="https://example.com/atom-1" />
+                <link rel="self" href="https://example.com/self.xml" />
+                <link rel="alternate" href="https://example.com/atom-1" />
                 <updated>2026-12-28T12:45:00Z</updated>
               </entry>
             </feed>
@@ -72,5 +73,22 @@ class RssNewsParserTest {
         assertEquals("https://example.com/atom-1", articles[0].url)
         assertTrue(articles[0].summary.endsWith("…"))
         assertEquals(60, articles[0].summary.removeSuffix("…").split(" ").size)
+    }
+
+    @Test
+    fun `decodes numeric and double-escaped HTML entities and handles malformed XML safely`() {
+        val cleaned = RssNewsParser.cleanHtml("&lt;p&gt;Fed&#8217;s &ldquo;urgent&rdquo; move &mdash; update&lt;/p&gt;")
+        assertEquals("Fed’s \"urgent\" move — update", cleaned)
+
+        val broken = RssNewsParser.parse("<rss><broken", feed)
+        assertTrue(broken.isEmpty())
+    }
+
+    @Test
+    fun `parses space-separated and offsetless ISO dates`() {
+        val fallback = 100L
+        assertTrue(RssNewsParser.parseDateMillis("2026-12-28 12:30:00", fallback) > fallback)
+        assertTrue(RssNewsParser.parseDateMillis("2026-12-28T12:30:00", fallback) > fallback)
+        assertTrue(RssNewsParser.parseDateMillis("2026-12-28", fallback) > fallback)
     }
 }

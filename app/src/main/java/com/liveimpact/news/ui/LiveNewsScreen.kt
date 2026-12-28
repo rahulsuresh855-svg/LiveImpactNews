@@ -1,24 +1,27 @@
 package com.liveimpact.news.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,20 +33,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -68,6 +77,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,8 +85,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,27 +107,49 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val timeSecondFormat = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+}
+private val timeMinuteFormat = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("HH:mm", Locale.getDefault())
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveNewsScreen(
     state: NewsUiState,
+    countdownSeconds: Int,
     onRefresh: () -> Unit,
     onSelectImpact: (ImpactLevel?) -> Unit,
     onSelectCategory: (NewsCategory) -> Unit,
     onSelectSortMode: (SortMode) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onToggleBookmarksOnly: () -> Unit,
-    onToggleBookmark: (String) -> Unit,
+    onToggleBookmark: (NewsArticle) -> Unit,
     onToggleSpeak: (NewsArticle) -> Unit,
+    onStartBriefing: () -> Unit,
+    onNextBriefing: () -> Unit,
+    onPrevBriefing: () -> Unit,
+    onStopBriefing: () -> Unit,
     onOpenArticle: (NewsArticle?) -> Unit,
     onSetRefreshInterval: (RefreshInterval) -> Unit,
     onToggleDarkMode: () -> Unit,
-    onToggleHighImpactAlerts: (Boolean) -> Unit
+    onToggleHighImpactAlerts: (Boolean) -> Unit,
+    onAddCustomFeed: (String, String, NewsCategory) -> Unit,
+    onRemoveCustomFeed: (String) -> Unit,
+    onDismissBanner: () -> Unit
 ) {
     val context = LocalContext.current
     var showSearch by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(showSearch) {
+        if (showSearch) {
+            searchFocusRequester.requestFocus()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -118,7 +158,7 @@ fun LiveNewsScreen(
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Live Impact News",
+                                text = "Live Impact",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -126,7 +166,8 @@ fun LiveNewsScreen(
                             LivePulsePill(
                                 isRefreshing = state.isRefreshing,
                                 interval = state.refreshInterval,
-                                secondsRemaining = state.secondsUntilRefresh
+                                secondsRemaining = countdownSeconds,
+                                darkTheme = state.isDarkMode
                             )
                         }
                         Text(
@@ -137,10 +178,30 @@ fun LiveNewsScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showSearch = !showSearch }) {
+                    IconButton(
+                        onClick = {
+                            if (state.isBriefingActive) onStopBriefing() else onStartBriefing()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = if (state.isBriefingActive) Icons.Default.Stop else Icons.Default.Headphones,
+                            contentDescription = if (state.isBriefingActive) "Stop audio briefing" else "Play high impact audio briefing",
+                            tint = if (state.isBriefingActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (showSearch) {
+                                showSearch = false
+                                onSearchQueryChange("")
+                            } else {
+                                showSearch = true
+                            }
+                        }
+                    ) {
                         Icon(
                             imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
-                            contentDescription = "Search"
+                            contentDescription = if (showSearch) "Close search" else "Search news"
                         )
                     }
                     Box {
@@ -171,10 +232,25 @@ fun LiveNewsScreen(
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh now")
                     }
                     IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
+                        Icon(Icons.Default.Settings, contentDescription = "Settings and sources")
                     }
                 }
             )
+        },
+        bottomBar = {
+            if (state.isBriefingActive && state.briefingQueue.isNotEmpty()) {
+                val current = state.briefingQueue.getOrNull(state.briefingIndex)
+                if (current != null) {
+                    BriefingMiniPlayer(
+                        article = current,
+                        index = state.briefingIndex,
+                        total = state.briefingQueue.size,
+                        onPrev = onPrevBriefing,
+                        onNext = onNextBriefing,
+                        onStop = onStopBriefing
+                    )
+                }
+            }
         }
     ) { paddingValues ->
         Column(
@@ -186,13 +262,39 @@ fun LiveNewsScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
+            state.statusBannerMessage?.let { msg ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onDismissBanner) {
+                            Text("Dismiss")
+                        }
+                    }
+                }
+            }
+
             if (showSearch) {
                 OutlinedTextField(
                     value = state.searchQuery,
                     onValueChange = onSearchQueryChange,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .focusRequester(searchFocusRequester),
                     placeholder = { Text("Search headlines, sources, or topics…") },
                     singleLine = true,
                     trailingIcon = {
@@ -233,9 +335,8 @@ fun LiveNewsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (state.sortMode == SortMode.GROUPED_BY_IMPACT && state.selectedImpact == null) {
-                            val grouped = listOf(ImpactLevel.HIGH, ImpactLevel.MID, ImpactLevel.LOW)
-                            grouped.forEach { level ->
-                                val sectionItems = articles.filter { it.impactLevel == level }
+                            listOf(ImpactLevel.HIGH, ImpactLevel.MID, ImpactLevel.LOW).forEach { level ->
+                                val sectionItems = state.groupedArticles[level].orEmpty()
                                 if (sectionItems.isNotEmpty()) {
                                     item(key = "header_${level.name}") {
                                         ImpactSectionHeader(
@@ -253,7 +354,7 @@ fun LiveNewsScreen(
                                             darkTheme = state.isDarkMode,
                                             isSpeaking = state.speakingArticleId == article.id,
                                             onClick = { onOpenArticle(article) },
-                                            onBookmarkClick = { onToggleBookmark(article.id) },
+                                            onBookmarkClick = { onToggleBookmark(article) },
                                             onSpeakClick = { onToggleSpeak(article) },
                                             onShareClick = { shareArticle(context, article) }
                                         )
@@ -270,7 +371,7 @@ fun LiveNewsScreen(
                                     darkTheme = state.isDarkMode,
                                     isSpeaking = state.speakingArticleId == article.id,
                                     onClick = { onOpenArticle(article) },
-                                    onBookmarkClick = { onToggleBookmark(article.id) },
+                                    onBookmarkClick = { onToggleBookmark(article) },
                                     onSpeakClick = { onToggleSpeak(article) },
                                     onShareClick = { shareArticle(context, article) }
                                 )
@@ -288,7 +389,7 @@ fun LiveNewsScreen(
                 article = article,
                 darkTheme = state.isDarkMode,
                 isSpeaking = state.speakingArticleId == article.id,
-                onBookmarkClick = { onToggleBookmark(article.id) },
+                onBookmarkClick = { onToggleBookmark(article) },
                 onSpeakClick = { onToggleSpeak(article) },
                 onShareClick = { shareArticle(context, article) },
                 onOpenExternal = { openUrlInBrowser(context, article.url) }
@@ -302,7 +403,9 @@ fun LiveNewsScreen(
             onDismiss = { showSettings = false },
             onSetRefreshInterval = onSetRefreshInterval,
             onToggleDarkMode = onToggleDarkMode,
-            onToggleHighImpactAlerts = onToggleHighImpactAlerts
+            onToggleHighImpactAlerts = onToggleHighImpactAlerts,
+            onAddCustomFeed = onAddCustomFeed,
+            onRemoveCustomFeed = onRemoveCustomFeed
         )
     }
 }
@@ -311,7 +414,8 @@ fun LiveNewsScreen(
 private fun LivePulsePill(
     isRefreshing: Boolean,
     interval: RefreshInterval,
-    secondsRemaining: Int
+    secondsRemaining: Int,
+    darkTheme: Boolean
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "live_pulse")
     val dotColor by infiniteTransition.animateColor(
@@ -323,6 +427,7 @@ private fun LivePulsePill(
         ),
         label = "pulse_color"
     )
+    val textColor = liveBadgeTextColor(darkTheme)
 
     Surface(
         color = LiveGreen.copy(alpha = 0.14f),
@@ -348,8 +453,63 @@ private fun LivePulsePill(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = LiveGreen
+                color = textColor
             )
+        }
+    }
+}
+
+@Composable
+private fun BriefingMiniPlayer(
+    article: NewsArticle,
+    index: Int,
+    total: Int,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onStop: () -> Unit
+) {
+    Surface(
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Headphones,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Briefing ${index + 1}/$total • ${article.impactLevel.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = article.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onPrev, enabled = index > 0) {
+                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous briefing story")
+            }
+            IconButton(onClick = onNext, enabled = index < total - 1) {
+                Icon(Icons.Default.SkipNext, contentDescription = "Next briefing story")
+            }
+            IconButton(onClick = onStop) {
+                Icon(Icons.Default.Stop, contentDescription = "Stop audio briefing")
+            }
         }
     }
 }
@@ -447,13 +607,7 @@ private fun CategoryFilterRow(
             .padding(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        listOf(
-            NewsCategory.ALL,
-            NewsCategory.WORLD,
-            NewsCategory.MARKETS,
-            NewsCategory.TECH,
-            NewsCategory.POLITICS
-        ).forEach { category ->
+        NewsCategory.entries.forEach { category ->
             FilterChip(
                 selected = selectedCategory == category,
                 onClick = { onSelectCategory(category) },
@@ -470,6 +624,7 @@ private fun ImpactSectionHeader(
     darkTheme: Boolean
 ) {
     val accent = impactAccentColor(level)
+    val textColor = impactTextColor(level, darkTheme)
     val bg = impactContainerColor(level, darkTheme)
     Surface(
         color = bg,
@@ -477,6 +632,7 @@ private fun ImpactSectionHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp, bottom = 2.dp)
+            .semantics { heading() }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -490,13 +646,13 @@ private fun ImpactSectionHeader(
                     text = level.label.uppercase(Locale.ROOT),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.ExtraBold,
-                    color = accent
+                    color = textColor
                 )
             }
             Text(
                 text = "$count stories",
                 style = MaterialTheme.typography.labelMedium,
-                color = accent
+                color = textColor
             )
         }
     }
@@ -507,7 +663,8 @@ private fun ImpactBars(level: ImpactLevel, accent: Color) {
     val filled = level.priority
     Row(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.Bottom
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier.semantics { contentDescription = "${level.label} indicator" }
     ) {
         for (i in 1..3) {
             Box(
@@ -532,6 +689,7 @@ private fun NewsArticleCard(
     onShareClick: () -> Unit
 ) {
     val accent = impactAccentColor(article.impactLevel)
+    val textColor = impactTextColor(article.impactLevel, darkTheme)
     val container = impactContainerColor(article.impactLevel, darkTheme)
 
     Card(
@@ -539,117 +697,112 @@ private fun NewsArticleCard(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
         shape = RoundedCornerShape(14.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(5.dp)
-                    .fillMaxHeight()
-                    .background(accent)
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = container,
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ImpactBars(level = article.impactLevel, accent = accent)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "${article.impactLevel.label.uppercase(Locale.ROOT)} • ${article.impactScore}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = accent
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = formatArticleTime(article.publishedAtMillis),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                .drawBehind {
+                    drawRect(
+                        color = accent,
+                        topLeft = Offset.Zero,
+                        size = Size(5.dp.toPx(), size.height)
                     )
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = article.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = article.summary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "${article.sourceName} • ${article.category.label} • ${article.impactReason}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                .padding(start = 17.dp, end = 14.dp, top = 14.dp, bottom = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = container,
+                    shape = RoundedCornerShape(6.dp)
                 ) {
-                    TextButton(onClick = onSpeakClick) {
-                        Icon(
-                            imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Listen",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isSpeaking) "Stop" else "Listen")
-                    }
-                    IconButton(onClick = onBookmarkClick) {
-                        Icon(
-                            imageVector = if (article.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                            contentDescription = "Bookmark",
-                            tint = if (article.isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ImpactBars(level = article.impactLevel, accent = accent)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${article.impactLevel.label.uppercase(Locale.ROOT)} • ${article.impactScore}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = textColor
                         )
                     }
-                    IconButton(onClick = onShareClick) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Share",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                }
+
+                Text(
+                    text = formatArticleTime(article.publishedAtMillis),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = article.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = article.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "${article.sourceName} • ${article.category.label} • ${article.impactReason}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onSpeakClick) {
+                    Icon(
+                        imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = if (isSpeaking) "Stop listening" else "Listen to story",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (isSpeaking) "Stop" else "Listen")
+                }
+                IconButton(onClick = onBookmarkClick) {
+                    Icon(
+                        imageVector = if (article.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        contentDescription = if (article.isBookmarked) "Remove bookmark" else "Bookmark story",
+                        tint = if (article.isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onShareClick) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = "Share story",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -667,11 +820,13 @@ private fun ArticleDetailSheet(
     onOpenExternal: () -> Unit
 ) {
     val accent = impactAccentColor(article.impactLevel)
+    val textColor = impactTextColor(article.impactLevel, darkTheme)
     val container = impactContainerColor(article.impactLevel, darkTheme)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp)
             .padding(bottom = 24.dp)
     ) {
@@ -686,7 +841,7 @@ private fun ArticleDetailSheet(
                     text = "${article.impactLevel.label} (${article.impactScore}/100)",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = accent
+                    color = textColor
                 )
             }
         }
@@ -732,7 +887,8 @@ private fun ArticleDetailSheet(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Button(
                 onClick = onOpenExternal,
@@ -745,43 +901,54 @@ private fun ArticleDetailSheet(
             IconButton(onClick = onSpeakClick) {
                 Icon(
                     imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = "Listen"
+                    contentDescription = if (isSpeaking) "Stop listening" else "Listen to story"
                 )
             }
             IconButton(onClick = onBookmarkClick) {
                 Icon(
                     imageVector = if (article.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                    contentDescription = "Bookmark"
+                    contentDescription = if (article.isBookmarked) "Remove bookmark" else "Bookmark story"
                 )
             }
             IconButton(onClick = onShareClick) {
-                Icon(Icons.Default.Share, contentDescription = "Share")
+                Icon(Icons.Default.Share, contentDescription = "Share story")
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsDialog(
     state: NewsUiState,
     onDismiss: () -> Unit,
     onSetRefreshInterval: (RefreshInterval) -> Unit,
     onToggleDarkMode: () -> Unit,
-    onToggleHighImpactAlerts: (Boolean) -> Unit
+    onToggleHighImpactAlerts: (Boolean) -> Unit,
+    onAddCustomFeed: (String, String, NewsCategory) -> Unit,
+    onRemoveCustomFeed: (String) -> Unit
 ) {
+    var feedName by remember { mutableStateOf("") }
+    var feedUrl by remember { mutableStateOf("") }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Live News Settings") },
+        title = { Text("Settings & Live Sources") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
                     text = "Auto-Refresh Interval",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     RefreshInterval.entries.forEach { interval ->
                         FilterChip(
@@ -831,6 +998,94 @@ private fun SettingsDialog(
                         onCheckedChange = { onToggleDarkMode() }
                     )
                 }
+
+                if (state.feedHealth.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = "Source Health",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    state.feedHealth.forEach { health ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (health.isOk) LiveGreen else HighImpactColor)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(health.name, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(
+                                text = if (health.isOk) "${health.articleCount} items" else (health.error ?: "Error"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+                Text(
+                    text = "Custom RSS / Atom Feeds",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                state.customFeeds.forEach { custom ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(custom.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text(
+                                custom.url,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { onRemoveCustomFeed(custom.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Remove ${custom.name}")
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = feedName,
+                    onValueChange = { feedName = it },
+                    label = { Text("Source Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = feedUrl,
+                    onValueChange = { feedUrl = it },
+                    label = { Text("RSS / Atom URL (https://...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        onAddCustomFeed(feedName, feedUrl, NewsCategory.GENERAL)
+                        feedName = ""
+                        feedUrl = ""
+                    },
+                    enabled = feedUrl.trim().startsWith("http"),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Live Feed")
+                }
             }
         },
         confirmButton = {
@@ -867,8 +1122,7 @@ private fun EmptyNewsState(
 
 private fun formatSyncSubtitle(state: NewsUiState): String {
     if (state.lastSyncMillis == 0L) return "Connecting to ${state.totalSources} live feeds…"
-    val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-    val formatted = timeFormat.format(Date(state.lastSyncMillis))
+    val formatted = timeSecondFormat.get()?.format(Date(state.lastSyncMillis)).orEmpty()
     return if (state.fromCacheOnly) {
         "Offline cache • Last synced $formatted"
     } else {
@@ -885,7 +1139,7 @@ private fun formatArticleTime(publishedAtMillis: Long): String {
         minutes < 1440 -> "${minutes / 60}h ago"
         else -> "${minutes / 1440}d ago"
     }
-    val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(publishedAtMillis))
+    val clock = timeMinuteFormat.get()?.format(Date(publishedAtMillis)).orEmpty()
     return "$relative • $clock"
 }
 
@@ -901,6 +1155,10 @@ private fun shareArticle(context: Context, article: NewsArticle) {
 }
 
 private fun openUrlInBrowser(context: Context, url: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-    context.startActivity(intent)
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No browser app found to open link", Toast.LENGTH_SHORT).show()
+    }
 }
