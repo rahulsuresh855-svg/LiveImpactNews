@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
 import okhttp3.Call
@@ -87,10 +89,22 @@ class LiveNewsRepository(
         )
     )
 
+    private val fetchMutex = Mutex()
+    @Volatile
+    private var lastResult: FetchResult? = null
+
     fun allFeeds(): List<NewsSourceFeed> = defaultFeeds + storage.getCustomFeeds()
 
-    suspend fun fetchLiveNews(): FetchResult = withContext(Dispatchers.IO) {
+    suspend fun fetchLiveNews(): FetchResult = fetchMutex.withLock {
+        val recent = lastResult
         val now = System.currentTimeMillis()
+        if (recent != null && !recent.fromCacheOnly && (now - recent.fetchedAtMillis) < 5_000L) {
+            return@withLock recent
+        }
+        fetchLiveNewsInternal(now).also { lastResult = it }
+    }
+
+    private suspend fun fetchLiveNewsInternal(now: Long): FetchResult = withContext(Dispatchers.IO) {
         val bookmarks = storage.getBookmarkedIds()
         val feeds = allFeeds()
         val previousCached = storage.loadCachedArticles()

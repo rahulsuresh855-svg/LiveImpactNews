@@ -1021,7 +1021,11 @@ private fun SettingsDialog(
                         FilterChip(
                             selected = state.refreshInterval == interval,
                             onClick = { onSetRefreshInterval(interval) },
-                            label = { Text(interval.label) }
+                            label = {
+                                Text(
+                                    if (interval == RefreshInterval.NORMAL) "${interval.label} (Rec)" else interval.label
+                                )
+                            }
                         )
                     }
                 }

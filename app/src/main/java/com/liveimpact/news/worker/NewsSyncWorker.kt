@@ -19,6 +19,9 @@ class NewsSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        if (LiveSyncForegroundService.isRunning.value) {
+            return Result.success()
+        }
         val app = applicationContext as LiveImpactApp
         val storage = app.storage
         val repository = app.repository

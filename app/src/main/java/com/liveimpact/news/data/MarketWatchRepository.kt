@@ -8,6 +8,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
 import okhttp3.Call
@@ -37,10 +39,28 @@ class MarketWatchRepository(
         MarketTickerConfig("TSLA", "TSLA", "Tesla", MarketAssetType.STOCK, "Tesla")
     )
 
+    private val quoteMutex = Mutex()
+    @Volatile
+    private var lastQuotesAtMillis: Long = 0L
+    @Volatile
+    private var lastQuotes: List<MarketQuote> = emptyList()
+
     fun loadCachedQuotes(): List<MarketQuote> = storage.loadCachedMarketQuotes()
 
-    suspend fun fetchLiveQuotes(): List<MarketQuote> = withContext(Dispatchers.IO) {
+    suspend fun fetchLiveQuotes(): List<MarketQuote> = quoteMutex.withLock {
         val now = System.currentTimeMillis()
+        if (lastQuotes.isNotEmpty() && (now - lastQuotesAtMillis) < 5_000L) {
+            return@withLock lastQuotes
+        }
+        fetchLiveQuotesInternal(now).also {
+            if (it.isNotEmpty()) {
+                lastQuotes = it
+                lastQuotesAtMillis = now
+            }
+        }
+    }
+
+    private suspend fun fetchLiveQuotesInternal(now: Long): List<MarketQuote> = withContext(Dispatchers.IO) {
         val previous = storage.loadCachedMarketQuotes().associateBy { it.symbol }
 
         val fetched = coroutineScope {

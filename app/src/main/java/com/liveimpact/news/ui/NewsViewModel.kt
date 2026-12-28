@@ -1,6 +1,10 @@
 package com.liveimpact.news.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.liveimpact.news.LiveImpactApp
@@ -88,12 +92,12 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingDeepLinkId: String? = null
 
     init {
-        if (storage.isLiveBackgroundEnabled()) {
-            LiveSyncForegroundService.start(app)
+        if (!LiveSyncForegroundService.isRunning.value && storage.isLiveBackgroundEnabled()) {
+            storage.setLiveBackgroundEnabled(false)
         }
         viewModelScope.launch {
             LiveSyncForegroundService.isRunning.collect { running ->
-                _uiState.update { it.copy(isLiveNotificationEnabled = running || storage.isLiveBackgroundEnabled()) }
+                _uiState.update { it.copy(isLiveNotificationEnabled = running) }
             }
         }
         viewModelScope.launch {
@@ -288,12 +292,37 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setLiveNotificationEnabled(enabled: Boolean) {
-        storage.setLiveBackgroundEnabled(enabled)
-        _uiState.update { it.copy(isLiveNotificationEnabled = enabled) }
         if (enabled) {
-            LiveSyncForegroundService.start(app)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    app,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    storage.setLiveBackgroundEnabled(false)
+                    _uiState.update {
+                        it.copy(
+                            isLiveNotificationEnabled = false,
+                            statusBannerMessage = "Notification permission is required for Live Background Notification. Enable it in App Settings."
+                        )
+                    }
+                    return
+                }
+            }
+            val started = LiveSyncForegroundService.start(app)
+            storage.setLiveBackgroundEnabled(started)
+            _uiState.update {
+                it.copy(
+                    isLiveNotificationEnabled = started,
+                    statusBannerMessage = if (!started) {
+                        "Unable to start live background service (Android 15 limit reached)."
+                    } else null
+                )
+            }
         } else {
+            storage.setLiveBackgroundEnabled(false)
             LiveSyncForegroundService.stop(app)
+            _uiState.update { it.copy(isLiveNotificationEnabled = false) }
         }
     }
 

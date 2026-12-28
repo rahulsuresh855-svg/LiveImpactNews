@@ -47,26 +47,43 @@ class LiveSyncForegroundService : Service() {
             body = "Monitoring breaking news & market prices"
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                NotificationHelper.LIVE_SYNC_NOTIFICATION_ID,
-                initialNotification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(NotificationHelper.LIVE_SYNC_NOTIFICATION_ID, initialNotification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    NotificationHelper.LIVE_SYNC_NOTIFICATION_ID,
+                    initialNotification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NotificationHelper.LIVE_SYNC_NOTIFICATION_ID, initialNotification)
+            }
+        } catch (_: Exception) {
+            (application as? LiveImpactApp)?.storage?.setLiveBackgroundEnabled(false)
+            _isRunning.value = false
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         _isRunning.value = true
         startSyncLoop()
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15 (API 35) 6-hour dataSync limit reached: must stopSelf() immediately to avoid ANR.
+        (application as? LiveImpactApp)?.storage?.setLiveBackgroundEnabled(false)
+        stopSyncAndSelf()
+        super.onTimeout(startId, fgsType)
     }
 
     private fun startSyncLoop() {
         if (syncLoopJob?.isActive == true) return
         syncLoopJob = serviceScope.launch {
-            val app = application as LiveImpactApp
+            val app = application as? LiveImpactApp ?: run {
+                stopSyncAndSelf()
+                return@launch
+            }
             val storage = app.storage
             val newsRepo = app.repository
             val marketRepo = app.marketRepository
@@ -137,6 +154,7 @@ class LiveSyncForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        syncLoopJob?.cancel()
         _isRunning.value = false
         serviceScope.cancel()
         super.onDestroy()
@@ -148,16 +166,22 @@ class LiveSyncForegroundService : Service() {
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
-        fun start(context: Context) {
-            val intent = Intent(context, LiveSyncForegroundService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+        fun start(context: Context): Boolean {
+            return try {
+                val intent = Intent(context, LiveSyncForegroundService::class.java)
+                ContextCompat.startForegroundService(context, intent)
+                true
+            } catch (_: Exception) {
+                false
+            }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, LiveSyncForegroundService::class.java).apply {
-                action = ACTION_STOP
+            try {
+                context.stopService(Intent(context, LiveSyncForegroundService::class.java))
+            } catch (_: Exception) {
             }
-            context.startService(intent)
+            _isRunning.value = false
         }
     }
 }
