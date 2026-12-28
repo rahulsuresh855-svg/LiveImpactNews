@@ -16,7 +16,9 @@
 
 ## Screenshots
 
-> *Screenshots will be added after on-device UI capture on a physical Android device or emulator.*
+| Live Feed & Market Watch | Settings & Source Health |
+|---|---|
+| ![Live Feed & Market Watch](screenshots/live-feed.jpg) | ![Settings & Live Sources](screenshots/settings-sources.jpg) |
 
 ---
 
