@@ -163,15 +163,13 @@ fun LiveNewsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            LivePulsePill(
+                            BlinkingGreenLight(
                                 isRefreshing = state.isRefreshing,
-                                interval = state.refreshInterval,
-                                secondsRemaining = countdownSeconds,
-                                darkTheme = state.isDarkMode
+                                onClick = onRefresh
                             )
                         }
                         Text(
-                            text = formatSyncSubtitle(state),
+                            text = formatSyncSubtitle(state, countdownSeconds),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -411,51 +409,56 @@ fun LiveNewsScreen(
 }
 
 @Composable
-private fun LivePulsePill(
+private fun BlinkingGreenLight(
     isRefreshing: Boolean,
-    interval: RefreshInterval,
-    secondsRemaining: Int,
-    darkTheme: Boolean
+    onClick: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "live_pulse")
-    val dotColor by infiniteTransition.animateColor(
+    val infiniteTransition = rememberInfiniteTransition(label = "blinking_green_light")
+    val blinkAlpha by infiniteTransition.animateColor(
         initialValue = LiveGreen,
-        targetValue = LiveGreen.copy(alpha = 0.25f),
+        targetValue = LiveGreen.copy(alpha = 0.08f),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 800),
+            animation = tween(durationMillis = if (isRefreshing) 250 else 550),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulse_color"
+        label = "blink_core"
     )
-    val textColor = liveBadgeTextColor(darkTheme)
+    val haloColor by infiniteTransition.animateColor(
+        initialValue = LiveGreen.copy(alpha = 0.35f),
+        targetValue = LiveGreen.copy(alpha = 0.02f),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isRefreshing) 250 else 550),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "blink_halo"
+    )
 
-    Surface(
-        color = LiveGreen.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(50)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            val label = when {
-                isRefreshing -> "SYNCING"
-                interval == RefreshInterval.MANUAL -> "LIVE"
-                else -> "LIVE • ${secondsRemaining}s"
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = if (isRefreshing) {
+                    "Syncing live news"
+                } else {
+                    "Live news active, tap to refresh"
+                }
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = textColor
-            )
-        }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(haloColor)
+        )
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(blinkAlpha)
+        )
     }
 }
 
@@ -1120,13 +1123,15 @@ private fun EmptyNewsState(
     }
 }
 
-private fun formatSyncSubtitle(state: NewsUiState): String {
+private fun formatSyncSubtitle(state: NewsUiState, countdownSeconds: Int): String {
     if (state.lastSyncMillis == 0L) return "Connecting to ${state.totalSources} live feeds…"
     val formatted = timeSecondFormat.get()?.format(Date(state.lastSyncMillis)).orEmpty()
     return if (state.fromCacheOnly) {
         "Offline cache • Last synced $formatted"
-    } else {
+    } else if (state.refreshInterval == RefreshInterval.MANUAL) {
         "Updated $formatted • ${state.syncedSources}/${state.totalSources} sources"
+    } else {
+        "Updated $formatted • ${state.syncedSources}/${state.totalSources} • ${countdownSeconds}s"
     }
 }
 
