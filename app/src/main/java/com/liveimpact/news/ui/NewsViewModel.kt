@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.liveimpact.news.LiveImpactApp
 import com.liveimpact.news.data.FeedHealth
 import com.liveimpact.news.domain.ImpactLevel
+import com.liveimpact.news.domain.MarketQuote
 import com.liveimpact.news.domain.NewsArticle
 import com.liveimpact.news.domain.NewsCategory
 import com.liveimpact.news.domain.NewsSourceFeed
@@ -52,7 +53,9 @@ data class NewsUiState(
     val briefingIndex: Int = 0,
     val isBriefingActive: Boolean = false,
     val selectedArticle: NewsArticle? = null,
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val marketQuotes: List<MarketQuote> = emptyList(),
+    val isMarketRefreshing: Boolean = false
 )
 
 class NewsViewModel(application: Application) : AndroidViewModel(application) {
@@ -60,6 +63,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LiveImpactApp
     private val storage = app.storage
     private val repository = app.repository
+    private val marketRepository = app.marketRepository
 
     private val _uiState = MutableStateFlow(
         NewsUiState(
@@ -82,9 +86,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val cached = withContext(Dispatchers.IO) { repository.loadCached() }
-            if (cached.isNotEmpty()) {
-                _uiState.update { state -> recomputeDerived(state.copy(allArticles = cached)) }
+            val (cached, cachedQuotes) = withContext(Dispatchers.IO) {
+                repository.loadCached() to marketRepository.loadCachedQuotes()
+            }
+            if (cached.isNotEmpty() || cachedQuotes.isNotEmpty()) {
+                _uiState.update { state ->
+                    recomputeDerived(state.copy(allArticles = cached, marketQuotes = cachedQuotes))
+                }
                 resolvePendingDeepLink()
             }
             refreshNews(notifyNewHighImpact = false)
@@ -92,8 +100,18 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         startAutoRefreshTimer()
     }
 
+    fun refreshMarketQuotes() {
+        if (_uiState.value.isMarketRefreshing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMarketRefreshing = true) }
+            val quotes = marketRepository.fetchLiveQuotes()
+            _uiState.update { it.copy(marketQuotes = quotes, isMarketRefreshing = false) }
+        }
+    }
+
     fun refreshNews(notifyNewHighImpact: Boolean = true) {
         if (_uiState.value.isRefreshing) return
+        refreshMarketQuotes()
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true, statusBannerMessage = null) }
             val result = repository.fetchLiveNews()

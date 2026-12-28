@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -99,6 +100,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.liveimpact.news.domain.ImpactLevel
+import com.liveimpact.news.domain.MarketAssetType
+import com.liveimpact.news.domain.MarketQuote
 import com.liveimpact.news.domain.NewsArticle
 import com.liveimpact.news.domain.NewsCategory
 import com.liveimpact.news.domain.RefreshInterval
@@ -120,6 +123,7 @@ fun LiveNewsScreen(
     state: NewsUiState,
     countdownSeconds: Int,
     onRefresh: () -> Unit,
+    onRefreshMarket: () -> Unit,
     onSelectImpact: (ImpactLevel?) -> Unit,
     onSelectCategory: (NewsCategory) -> Unit,
     onSelectSortMode: (SortMode) -> Unit,
@@ -143,6 +147,7 @@ fun LiveNewsScreen(
     var showSearch by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showMarketSheet by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(showSearch) {
@@ -316,6 +321,13 @@ fun LiveNewsScreen(
                 onSelectCategory = onSelectCategory
             )
 
+            MarketWatchStrip(
+                quotes = state.marketQuotes,
+                isRefreshing = state.isMarketRefreshing,
+                darkTheme = state.isDarkMode,
+                onOpenAll = { showMarketSheet = true }
+            )
+
             PullToRefreshBox(
                 isRefreshing = state.isRefreshing,
                 onRefresh = onRefresh,
@@ -405,6 +417,22 @@ fun LiveNewsScreen(
             onAddCustomFeed = onAddCustomFeed,
             onRemoveCustomFeed = onRemoveCustomFeed
         )
+    }
+
+    if (showMarketSheet) {
+        ModalBottomSheet(onDismissRequest = { showMarketSheet = false }) {
+            MarketWatchSheet(
+                quotes = state.marketQuotes,
+                isRefreshing = state.isMarketRefreshing,
+                darkTheme = state.isDarkMode,
+                onRefresh = onRefreshMarket,
+                onFilterNewsByAsset = { keyword ->
+                    showMarketSheet = false
+                    showSearch = true
+                    onSearchQueryChange(keyword)
+                }
+            )
+        }
     }
 }
 
@@ -1167,3 +1195,303 @@ private fun openUrlInBrowser(context: Context, url: String) {
         Toast.makeText(context, "No browser app found to open link", Toast.LENGTH_SHORT).show()
     }
 }
+
+@Composable
+private fun MarketWatchStrip(
+    quotes: List<MarketQuote>,
+    isRefreshing: Boolean,
+    darkTheme: Boolean,
+    onOpenAll: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ShowChart,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Market Watch",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                if (isRefreshing) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Updating…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Text(
+                text = "All Markets ›",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenAll)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+
+        if (quotes.isEmpty()) {
+            Text(
+                text = if (isRefreshing) "Loading BTC, XAU/USD, Silver & stocks…" else "Tap All Markets to load live quotes",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clickable(onClick = onOpenAll)
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                quotes.forEach { quote ->
+                    val changeColor = if (quote.isPositive) {
+                        liveBadgeTextColor(darkTheme)
+                    } else {
+                        impactTextColor(ImpactLevel.HIGH, darkTheme)
+                    }
+                    val changeBg = if (quote.isPositive) {
+                        LiveGreen.copy(alpha = 0.14f)
+                    } else {
+                        HighImpactColor.copy(alpha = 0.14f)
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                        modifier = Modifier.clickable(onClick = onOpenAll)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = quote.displaySymbol,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(color = changeBg, shape = RoundedCornerShape(4.dp)) {
+                                    Text(
+                                        text = formatChangePercent(quote.changePercent),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = changeColor,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = formatQuotePrice(quote),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketWatchSheet(
+    quotes: List<MarketQuote>,
+    isRefreshing: Boolean,
+    darkTheme: Boolean,
+    onRefresh: () -> Unit,
+    onFilterNewsByAsset: (String) -> Unit
+) {
+    var selectedType by remember { mutableStateOf<MarketAssetType?>(null) }
+    val filtered = if (selectedType == null) quotes else quotes.filter { it.type == selectedType }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(bottom = 24.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "Market Watch",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Live prices • Tap any asset to filter related news",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh market prices")
+            }
+        }
+
+        if (isRefreshing) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = selectedType == null,
+                onClick = { selectedType = null },
+                label = { Text("All (${quotes.size})") }
+            )
+            MarketAssetType.entries.forEach { type ->
+                FilterChip(
+                    selected = selectedType == type,
+                    onClick = { selectedType = if (selectedType == type) null else type },
+                    label = { Text(type.label) }
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            Text(
+                text = "No market quotes loaded yet. Tap refresh to fetch live prices.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp)
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                filtered.forEach { quote ->
+                    val changeColor = if (quote.isPositive) {
+                        liveBadgeTextColor(darkTheme)
+                    } else {
+                        impactTextColor(ImpactLevel.HIGH, darkTheme)
+                    }
+                    val changeBg = if (quote.isPositive) {
+                        LiveGreen.copy(alpha = 0.14f)
+                    } else {
+                        HighImpactColor.copy(alpha = 0.14f)
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onFilterNewsByAsset(quote.searchKeyword) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = quote.displaySymbol,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            text = quote.type.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = quote.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = formatQuotePrice(quote),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(color = changeBg, shape = RoundedCornerShape(5.dp)) {
+                                    val sign = if (quote.isPositive) "+" else ""
+                                    Text(
+                                        text = "$sign${String.format(Locale.US, "%.2f", quote.changeAmount)} (${formatChangePercent(quote.changePercent)})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = changeColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatQuotePrice(quote: MarketQuote): String {
+    val prefix = when (quote.currency.uppercase(Locale.ROOT)) {
+        "USD" -> "$"
+        "INR" -> "₹"
+        "EUR" -> "€"
+        else -> ""
+    }
+    return when {
+        quote.price >= 1000.0 -> "$prefix${String.format(Locale.US, "%,.2f", quote.price)}"
+        else -> "$prefix${String.format(Locale.US, "%.2f", quote.price)}"
+    }
+}
+
+private fun formatChangePercent(pct: Double): String {
+    val sign = if (pct >= 0.0) "+" else ""
+    return "$sign${String.format(Locale.US, "%.2f", pct)}%"
+}
+

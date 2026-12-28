@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     state = state,
                     countdownSeconds = countdown,
                     onRefresh = { viewModel.refreshNews(notifyNewHighImpact = true) },
+                    onRefreshMarket = viewModel::refreshMarketQuotes,
                     onSelectImpact = viewModel::selectImpact,
                     onSelectCategory = viewModel::selectCategory,
                     onSelectSortMode = viewModel::setSortMode,

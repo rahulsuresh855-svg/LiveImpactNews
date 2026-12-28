@@ -2,6 +2,8 @@ package com.liveimpact.news.data
 
 import android.content.Context
 import com.liveimpact.news.domain.ImpactLevel
+import com.liveimpact.news.domain.MarketAssetType
+import com.liveimpact.news.domain.MarketQuote
 import com.liveimpact.news.domain.NewsArticle
 import com.liveimpact.news.domain.NewsCategory
 import com.liveimpact.news.domain.NewsSourceFeed
@@ -183,6 +185,58 @@ class NewsStorage(context: Context) {
         prefs.edit().putBoolean(KEY_ALERTS_ENABLED, enabled).apply()
     }
 
+    fun saveMarketQuotes(quotes: List<MarketQuote>) {
+        synchronized(lock) {
+            val array = JSONArray()
+            quotes.forEach { q ->
+                array.put(
+                    JSONObject().apply {
+                        put("symbol", q.symbol)
+                        put("displaySymbol", q.displaySymbol)
+                        put("name", q.name)
+                        put("type", q.type.name)
+                        put("searchKeyword", q.searchKeyword)
+                        put("price", q.price)
+                        put("previousClose", q.previousClose)
+                        put("currency", q.currency)
+                        put("updatedAtMillis", q.updatedAtMillis)
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_MARKET_QUOTES, array.toString()).apply()
+        }
+    }
+
+    fun loadCachedMarketQuotes(): List<MarketQuote> {
+        synchronized(lock) {
+            val raw = prefs.getString(KEY_MARKET_QUOTES, null) ?: return emptyList()
+            return try {
+                val array = JSONArray(raw)
+                buildList {
+                    for (i in 0 until array.length()) {
+                        val obj = array.getJSONObject(i)
+                        add(
+                            MarketQuote(
+                                symbol = obj.getString("symbol"),
+                                displaySymbol = obj.getString("displaySymbol"),
+                                name = obj.getString("name"),
+                                type = MarketAssetType.entries.find { it.name == obj.optString("type") }
+                                    ?: MarketAssetType.STOCK,
+                                searchKeyword = obj.optString("searchKeyword", ""),
+                                price = obj.getDouble("price"),
+                                previousClose = obj.getDouble("previousClose"),
+                                currency = obj.optString("currency", "USD"),
+                                updatedAtMillis = obj.optLong("updatedAtMillis", 0L)
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
     private fun encodeArticles(articles: List<NewsArticle>): JSONArray {
         val array = JSONArray()
         articles.forEach { article ->
@@ -246,5 +300,6 @@ class NewsStorage(context: Context) {
         private const val KEY_REFRESH_INTERVAL = "refresh_interval"
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_ALERTS_ENABLED = "high_impact_alerts"
+        private const val KEY_MARKET_QUOTES = "cached_market_quotes"
     }
 }
