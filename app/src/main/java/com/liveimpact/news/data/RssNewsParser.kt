@@ -38,15 +38,12 @@ object RssNewsParser {
         val doc = try {
             val factory = DocumentBuilderFactory.newInstance().apply {
                 isNamespaceAware = false
-                isXIncludeAware = false
-                isExpandEntityReferences = false
-                try {
-                    setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-                    setFeature("http://xml.org/sax/features/external-general-entities", false)
-                    setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-                    setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
-                } catch (_: Exception) {
-                }
+                runCatching { isXIncludeAware = false }
+                runCatching { isExpandEntityReferences = false }
+                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+                runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+                runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+                runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
             }
             factory.newDocumentBuilder().parse(InputSource(StringReader(xmlContent.trim())))
         } catch (_: Exception) {
