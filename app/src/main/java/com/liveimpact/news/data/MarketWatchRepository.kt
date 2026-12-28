@@ -88,12 +88,21 @@ class MarketWatchRepository(
                             if (cont.isActive) cont.resume(null)
                             return
                         }
-                        val body = res.body?.string().orEmpty()
+                        val bodyBytes = res.body?.source()?.let { source ->
+                            source.request(MAX_QUOTE_BYTES + 1)
+                            val size = minOf(source.buffer.size, MAX_QUOTE_BYTES)
+                            source.buffer.clone().readByteArray(size)
+                        }
+                        val body = bodyBytes?.toString(Charsets.UTF_8).orEmpty()
                         val quote = MarketQuoteParser.parseYahooChart(body, ticker, nowMillis)
                         if (cont.isActive) cont.resume(quote)
                     }
                 }
             })
         }
+    }
+
+    companion object {
+        private const val MAX_QUOTE_BYTES = 512L * 1024L
     }
 }

@@ -230,7 +230,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun addCustomFeed(name: String, url: String, category: NewsCategory) {
         val cleanUrl = url.trim()
         val cleanName = name.trim().ifBlank { cleanUrl.removePrefix("https://").substringBefore("/") }
-        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) return
+        if (!cleanUrl.startsWith("https://", ignoreCase = true)) return
         val feed = NewsSourceFeed(
             id = "custom_${UUID.randomUUID().toString().take(8)}",
             name = cleanName,

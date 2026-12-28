@@ -26,17 +26,25 @@ object RssNewsParser {
     private val rfcNoSecZoneTextFormatter = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm zzz", Locale.ENGLISH)
     private val rfcNoSecOffsetFormatter = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm Z", Locale.ENGLISH)
 
+    private const val MAX_XML_CHARS = 2_500_000
+    private const val MAX_ITEMS_PER_FEED = 100
+
     fun parse(
         xmlContent: String,
         feed: NewsSourceFeed,
         nowMillis: Long = System.currentTimeMillis()
     ): List<NewsArticle> {
-        if (xmlContent.isBlank()) return emptyList()
+        if (xmlContent.isBlank() || xmlContent.length > MAX_XML_CHARS) return emptyList()
         val doc = try {
             val factory = DocumentBuilderFactory.newInstance().apply {
                 isNamespaceAware = false
+                isXIncludeAware = false
+                isExpandEntityReferences = false
                 try {
                     setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                    setFeature("http://xml.org/sax/features/external-general-entities", false)
+                    setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+                    setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
                 } catch (_: Exception) {
                 }
             }
@@ -49,7 +57,8 @@ object RssNewsParser {
         val undatedFallback = (nowMillis - 12 * 3_600_000L).coerceAtLeast(0L)
 
         val rssItems = doc.getElementsByTagName("item")
-        for (i in 0 until rssItems.length) {
+        val rssLimit = minOf(rssItems.length, MAX_ITEMS_PER_FEED)
+        for (i in 0 until rssLimit) {
             val node = rssItems.item(i)
             if (node.nodeType == Node.ELEMENT_NODE) {
                 parseElement(node as Element, feed, nowMillis, undatedFallback)?.let(articles::add)
@@ -58,7 +67,8 @@ object RssNewsParser {
 
         if (articles.isEmpty()) {
             val atomEntries = doc.getElementsByTagName("entry")
-            for (i in 0 until atomEntries.length) {
+            val atomLimit = minOf(atomEntries.length, MAX_ITEMS_PER_FEED)
+            for (i in 0 until atomLimit) {
                 val node = atomEntries.item(i)
                 if (node.nodeType == Node.ELEMENT_NODE) {
                     parseElement(node as Element, feed, nowMillis, undatedFallback)?.let(articles::add)
@@ -80,7 +90,7 @@ object RssNewsParser {
         if (cleanTitle.isBlank()) return null
 
         val link = extractLink(element)
-        if (link.isBlank()) return null
+        if (!isSafeWebUrl(link)) return null
 
         val rawSummary = listOf("description", "summary", "content:encoded", "content")
             .map { firstTagText(element, it) }
@@ -248,6 +258,11 @@ object RssNewsParser {
         }
 
         return fallbackMillis
+    }
+
+    private fun isSafeWebUrl(url: String): Boolean {
+        val lower = url.trim().lowercase(Locale.ROOT)
+        return lower.startsWith("https://") || lower.startsWith("http://")
     }
 
     private fun stableId(url: String): String {

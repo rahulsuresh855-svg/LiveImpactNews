@@ -92,4 +92,35 @@ class RssNewsParserTest {
         assertTrue(RssNewsParser.parseDateMillis("2026-12-28", fallback) > fallback)
         assertTrue(RssNewsParser.parseDateMillis("Mon, 28 Dec 2026 14:48 GMT", fallback) > fallback)
     }
+
+    @Test
+    fun `rejects unsafe non-http link schemes in RSS items`() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0">
+              <channel>
+                <item>
+                  <title>Malicious link item</title>
+                  <link>javascript:alert(1)</link>
+                </item>
+                <item>
+                  <title>File link item</title>
+                  <link>file:///etc/passwd</link>
+                </item>
+              </channel>
+            </rss>
+        """.trimIndent()
+        val articles = RssNewsParser.parse(xml, feed)
+        assertTrue(articles.isEmpty())
+    }
+
+    @Test
+    fun `caps parsed items at 100 per feed for pathological XML`() {
+        val items = (1..130).joinToString("\n") { idx ->
+            "<item><title>Story $idx</title><link>https://example.com/$idx</link></item>"
+        }
+        val xml = "<rss version=\"2.0\"><channel>$items</channel></rss>"
+        val articles = RssNewsParser.parse(xml, feed)
+        assertEquals(100, articles.size)
+    }
 }

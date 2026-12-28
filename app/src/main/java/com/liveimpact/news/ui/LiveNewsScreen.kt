@@ -148,6 +148,7 @@ fun LiveNewsScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showMarketSheet by remember { mutableStateOf(false) }
+    var pendingHttpUrl by remember { mutableStateOf<String?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(showSearch) {
@@ -402,9 +403,41 @@ fun LiveNewsScreen(
                 onBookmarkClick = { onToggleBookmark(article) },
                 onSpeakClick = { onToggleSpeak(article) },
                 onShareClick = { shareArticle(context, article) },
-                onOpenExternal = { openUrlInBrowser(context, article.url) }
+                onOpenExternal = {
+                    val trimmed = article.url.trim()
+                    if (trimmed.lowercase(Locale.ROOT).startsWith("http://")) {
+                        pendingHttpUrl = trimmed
+                    } else {
+                        openUrlInBrowser(context, trimmed)
+                    }
+                }
             )
         }
+    }
+
+    pendingHttpUrl?.let { insecureUrl ->
+        AlertDialog(
+            onDismissRequest = { pendingHttpUrl = null },
+            title = { Text("Unencrypted HTTP Link") },
+            text = {
+                Text("This external article uses an unencrypted http:// link instead of HTTPS. Open it in your browser anyway?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingHttpUrl = null
+                        openUrlInBrowser(context, insecureUrl)
+                    }
+                ) {
+                    Text("Open Anyway")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingHttpUrl = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showSettings) {
@@ -1110,7 +1143,7 @@ private fun SettingsDialog(
                         feedName = ""
                         feedUrl = ""
                     },
-                    enabled = feedUrl.trim().startsWith("http"),
+                    enabled = feedUrl.trim().startsWith("https://", ignoreCase = true),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1189,7 +1222,13 @@ private fun shareArticle(context: Context, article: NewsArticle) {
 
 private fun openUrlInBrowser(context: Context, url: String) {
     try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val uri = Uri.parse(url.trim())
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "https" && scheme != "http") {
+            Toast.makeText(context, "Blocked unsafe link scheme", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW, uri)
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(context, "No browser app found to open link", Toast.LENGTH_SHORT).show()
