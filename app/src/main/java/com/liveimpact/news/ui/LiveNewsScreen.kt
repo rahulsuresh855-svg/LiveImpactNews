@@ -151,7 +151,7 @@ fun LiveNewsScreen(
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(showSearch) {
-        if (showSearch) {
+        if (showSearch && state.searchQuery.isEmpty()) {
             searchFocusRequester.requestFocus()
         }
     }

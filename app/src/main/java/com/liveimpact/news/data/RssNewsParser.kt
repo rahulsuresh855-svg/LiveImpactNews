@@ -23,6 +23,8 @@ object RssNewsParser {
     private val numericEntityRegex = Regex("&#(x?[0-9a-fA-F]+);")
     private val spaceDateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
     private val rfcZoneTextFormatter = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.ENGLISH)
+    private val rfcNoSecZoneTextFormatter = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm zzz", Locale.ENGLISH)
+    private val rfcNoSecOffsetFormatter = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm Z", Locale.ENGLISH)
 
     fun parse(
         xmlContent: String,
@@ -208,6 +210,8 @@ object RssNewsParser {
         val zonedFormatters = listOf(
             DateTimeFormatter.RFC_1123_DATE_TIME,
             rfcZoneTextFormatter,
+            rfcNoSecZoneTextFormatter,
+            rfcNoSecOffsetFormatter,
             DateTimeFormatter.ISO_OFFSET_DATE_TIME,
             DateTimeFormatter.ISO_ZONED_DATE_TIME,
             DateTimeFormatter.ISO_INSTANT

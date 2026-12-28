@@ -85,10 +85,11 @@ class RssNewsParserTest {
     }
 
     @Test
-    fun `parses space-separated and offsetless ISO dates`() {
+    fun `parses space-separated, offsetless ISO, and no-seconds RFC dates`() {
         val fallback = 100L
         assertTrue(RssNewsParser.parseDateMillis("2026-12-28 12:30:00", fallback) > fallback)
         assertTrue(RssNewsParser.parseDateMillis("2026-12-28T12:30:00", fallback) > fallback)
         assertTrue(RssNewsParser.parseDateMillis("2026-12-28", fallback) > fallback)
+        assertTrue(RssNewsParser.parseDateMillis("Mon, 28 Dec 2026 14:48 GMT", fallback) > fallback)
     }
 }
