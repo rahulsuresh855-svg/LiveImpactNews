@@ -139,6 +139,7 @@ fun LiveNewsScreen(
     onSetRefreshInterval: (RefreshInterval) -> Unit,
     onToggleDarkMode: () -> Unit,
     onToggleHighImpactAlerts: (Boolean) -> Unit,
+    onToggleLiveNotification: (Boolean) -> Unit,
     onAddCustomFeed: (String, String, NewsCategory) -> Unit,
     onRemoveCustomFeed: (String) -> Unit,
     onDismissBanner: () -> Unit
@@ -447,6 +448,7 @@ fun LiveNewsScreen(
             onSetRefreshInterval = onSetRefreshInterval,
             onToggleDarkMode = onToggleDarkMode,
             onToggleHighImpactAlerts = onToggleHighImpactAlerts,
+            onToggleLiveNotification = onToggleLiveNotification,
             onAddCustomFeed = onAddCustomFeed,
             onRemoveCustomFeed = onRemoveCustomFeed
         )
@@ -989,6 +991,7 @@ private fun SettingsDialog(
     onSetRefreshInterval: (RefreshInterval) -> Unit,
     onToggleDarkMode: () -> Unit,
     onToggleHighImpactAlerts: (Boolean) -> Unit,
+    onToggleLiveNotification: (Boolean) -> Unit,
     onAddCustomFeed: (String, String, NewsCategory) -> Unit,
     onRemoveCustomFeed: (String) -> Unit
 ) {
@@ -1040,6 +1043,36 @@ private fun SettingsDialog(
                     Switch(
                         checked = state.highImpactAlertsEnabled,
                         onCheckedChange = onToggleHighImpactAlerts
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ShowChart,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("Live Background Notification")
+                            Text(
+                                text = "Keep live feed & prices updating while minimized",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = state.isLiveNotificationEnabled,
+                        onCheckedChange = onToggleLiveNotification
                     )
                 }
 

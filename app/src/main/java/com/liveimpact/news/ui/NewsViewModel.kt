@@ -12,6 +12,7 @@ import com.liveimpact.news.domain.NewsCategory
 import com.liveimpact.news.domain.NewsSourceFeed
 import com.liveimpact.news.domain.RefreshInterval
 import com.liveimpact.news.domain.SortMode
+import com.liveimpact.news.worker.LiveSyncForegroundService
 import com.liveimpact.news.worker.NotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +49,7 @@ data class NewsUiState(
     val refreshInterval: RefreshInterval = RefreshInterval.NORMAL,
     val isDarkMode: Boolean = true,
     val highImpactAlertsEnabled: Boolean = true,
+    val isLiveNotificationEnabled: Boolean = false,
     val speakingArticleId: String? = null,
     val briefingQueue: List<NewsArticle> = emptyList(),
     val briefingIndex: Int = 0,
@@ -71,6 +73,7 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             refreshInterval = storage.getRefreshInterval(),
             isDarkMode = storage.isDarkMode(),
             highImpactAlertsEnabled = storage.isHighImpactAlertsEnabled(),
+            isLiveNotificationEnabled = storage.isLiveBackgroundEnabled(),
             customFeeds = storage.getCustomFeeds(),
             totalSources = repository.allFeeds().size
         )
@@ -85,6 +88,14 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingDeepLinkId: String? = null
 
     init {
+        if (storage.isLiveBackgroundEnabled()) {
+            LiveSyncForegroundService.start(app)
+        }
+        viewModelScope.launch {
+            LiveSyncForegroundService.isRunning.collect { running ->
+                _uiState.update { it.copy(isLiveNotificationEnabled = running || storage.isLiveBackgroundEnabled()) }
+            }
+        }
         viewModelScope.launch {
             val (cached, cachedQuotes) = withContext(Dispatchers.IO) {
                 repository.loadCached() to marketRepository.loadCachedQuotes()
@@ -274,6 +285,16 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     fun setHighImpactAlertsEnabled(enabled: Boolean) {
         storage.setHighImpactAlertsEnabled(enabled)
         _uiState.update { it.copy(highImpactAlertsEnabled = enabled) }
+    }
+
+    fun setLiveNotificationEnabled(enabled: Boolean) {
+        storage.setLiveBackgroundEnabled(enabled)
+        _uiState.update { it.copy(isLiveNotificationEnabled = enabled) }
+        if (enabled) {
+            LiveSyncForegroundService.start(app)
+        } else {
+            LiveSyncForegroundService.stop(app)
+        }
     }
 
     fun dismissBanner() {

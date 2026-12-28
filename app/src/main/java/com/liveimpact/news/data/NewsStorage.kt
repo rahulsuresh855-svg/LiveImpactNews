@@ -185,6 +185,12 @@ class NewsStorage(context: Context) {
         prefs.edit().putBoolean(KEY_ALERTS_ENABLED, enabled).apply()
     }
 
+    fun isLiveBackgroundEnabled(): Boolean = prefs.getBoolean(KEY_LIVE_BACKGROUND_ENABLED, false)
+
+    fun setLiveBackgroundEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIVE_BACKGROUND_ENABLED, enabled).apply()
+    }
+
     fun saveMarketQuotes(quotes: List<MarketQuote>) {
         synchronized(lock) {
             val array = JSONArray()
@@ -300,6 +306,7 @@ class NewsStorage(context: Context) {
         private const val KEY_REFRESH_INTERVAL = "refresh_interval"
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_ALERTS_ENABLED = "high_impact_alerts"
+        private const val KEY_LIVE_BACKGROUND_ENABLED = "live_background_enabled"
         private const val KEY_MARKET_QUOTES = "cached_market_quotes"
     }
 }

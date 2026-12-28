@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     onSetRefreshInterval = viewModel::setRefreshInterval,
                     onToggleDarkMode = viewModel::toggleDarkMode,
                     onToggleHighImpactAlerts = viewModel::setHighImpactAlertsEnabled,
+                    onToggleLiveNotification = viewModel::setLiveNotificationEnabled,
                     onAddCustomFeed = viewModel::addCustomFeed,
                     onRemoveCustomFeed = viewModel::removeCustomFeed,
                     onDismissBanner = viewModel::dismissBanner

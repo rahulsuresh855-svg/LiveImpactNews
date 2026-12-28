@@ -1,5 +1,8 @@
 # Changelog
 
+## [1.3.0] — 2026-12-28
+- Added optional **Live Background Notification** (`LiveSyncForegroundService`, `foregroundServiceType="dataSync"`) in **Settings & Live Sources** to keep the live news feed and Market Watch prices updating continuously while the app is minimized, with a **Stop Live Sync** action in the notification shade.
+
 ## [1.2.1] — 2026-12-28
 
 ### Security & Stability Hardening
