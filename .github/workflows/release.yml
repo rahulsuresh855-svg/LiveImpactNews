@@ -1,0 +1,27 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create GitHub Release with APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME:-v1.0.0}"
+          gh release create "$TAG" releases/app-debug.apk \
+            --title "Live Impact News $TAG" \
+            --notes "Live Impact News Android APK with real-time RSS feeds, High/Mid/Low impact classification, 60-word briefs, TTS listen, bookmarks, and high-impact alerts." \
+            || gh release upload "$TAG" releases/app-debug.apk --clobber
