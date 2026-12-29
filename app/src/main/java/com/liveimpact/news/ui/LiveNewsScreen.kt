@@ -396,24 +396,23 @@ fun LiveNewsScreen(
     }
 
     state.selectedArticle?.let { article ->
-        ModalBottomSheet(onDismissRequest = { onOpenArticle(null) }) {
-            ArticleDetailSheet(
-                article = article,
-                darkTheme = state.isDarkMode,
-                isSpeaking = state.speakingArticleId == article.id,
-                onBookmarkClick = { onToggleBookmark(article) },
-                onSpeakClick = { onToggleSpeak(article) },
-                onShareClick = { shareArticle(context, article) },
-                onOpenExternal = {
-                    val trimmed = article.url.trim()
-                    if (trimmed.lowercase(Locale.ROOT).startsWith("http://")) {
-                        pendingHttpUrl = trimmed
-                    } else {
-                        openUrlInBrowser(context, trimmed)
-                    }
+        InAppArticleReaderDialog(
+            article = article,
+            darkTheme = state.isDarkMode,
+            isSpeaking = state.speakingArticleId == article.id,
+            onClose = { onOpenArticle(null) },
+            onBookmarkClick = { onToggleBookmark(article) },
+            onSpeakClick = { onToggleSpeak(article) },
+            onShareClick = { shareArticle(context, article) },
+            onOpenExternal = {
+                val trimmed = article.url.trim()
+                if (trimmed.lowercase(Locale.ROOT).startsWith("http://")) {
+                    pendingHttpUrl = trimmed
+                } else {
+                    openUrlInBrowser(context, trimmed)
                 }
-            )
-        }
+            }
+        )
     }
 
     pendingHttpUrl?.let { insecureUrl ->
