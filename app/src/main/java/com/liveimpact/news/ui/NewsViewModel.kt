@@ -34,6 +34,12 @@ data class NewsUiState(
     val allArticles: List<NewsArticle> = emptyList(),
     val filteredArticles: List<NewsArticle> = emptyList(),
     val groupedArticles: Map<ImpactLevel, List<NewsArticle>> = emptyMap(),
+    val keralaArticles: List<NewsArticle> = emptyList(),
+    val isKeralaRefreshing: Boolean = false,
+    val keralaLastSyncMillis: Long = 0L,
+    val keralaSyncedSources: Int = 0,
+    val keralaTotalSources: Int = 5,
+    val activeTotalCount: Int = 0,
     val highCount: Int = 0,
     val midCount: Int = 0,
     val lowCount: Int = 0,
@@ -70,10 +76,13 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = app.storage
     private val repository = app.repository
     private val marketRepository = app.marketRepository
+    private val keralaRepository = app.keralaRepository
 
     private val _uiState = MutableStateFlow(
         NewsUiState(
             lastSyncMillis = storage.getLastSyncMillis(),
+            keralaLastSyncMillis = storage.getKeralaLastSyncMillis(),
+            keralaTotalSources = keralaRepository.feeds.size,
             refreshInterval = storage.getRefreshInterval(),
             isDarkMode = storage.isDarkMode(),
             highImpactAlertsEnabled = storage.isHighImpactAlertsEnabled(),
@@ -101,12 +110,22 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            val (cached, cachedQuotes) = withContext(Dispatchers.IO) {
-                repository.loadCached() to marketRepository.loadCachedQuotes()
+            val (cached, cachedQuotes, cachedKerala) = withContext(Dispatchers.IO) {
+                Triple(
+                    repository.loadCached(),
+                    marketRepository.loadCachedQuotes(),
+                    keralaRepository.loadCached()
+                )
             }
-            if (cached.isNotEmpty() || cachedQuotes.isNotEmpty()) {
+            if (cached.isNotEmpty() || cachedQuotes.isNotEmpty() || cachedKerala.isNotEmpty()) {
                 _uiState.update { state ->
-                    recomputeDerived(state.copy(allArticles = cached, marketQuotes = cachedQuotes))
+                    recomputeDerived(
+                        state.copy(
+                            allArticles = cached,
+                            marketQuotes = cachedQuotes,
+                            keralaArticles = cachedKerala
+                        )
+                    )
                 }
                 resolvePendingDeepLink()
             }
@@ -124,9 +143,29 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshKeralaNews() {
+        if (_uiState.value.isKeralaRefreshing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isKeralaRefreshing = true) }
+            val result = keralaRepository.fetchKeralaNews()
+            _uiState.update { state ->
+                recomputeDerived(
+                    state.copy(
+                        keralaArticles = result.articles,
+                        isKeralaRefreshing = false,
+                        keralaLastSyncMillis = result.fetchedAtMillis,
+                        keralaSyncedSources = result.syncedSources,
+                        keralaTotalSources = result.totalSources
+                    )
+                )
+            }
+        }
+    }
+
     fun refreshNews(notifyNewHighImpact: Boolean = true) {
         if (_uiState.value.isRefreshing) return
         refreshMarketQuotes()
+        refreshKeralaNews()
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true, statusBannerMessage = null) }
             val result = repository.fetchLiveNews()
@@ -210,6 +249,9 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectCategory(category: NewsCategory) {
         _uiState.update { recomputeDerived(it.copy(selectedCategory = category)) }
+        if (category == NewsCategory.MALAYALAM && _uiState.value.keralaArticles.isEmpty()) {
+            refreshKeralaNews()
+        }
     }
 
     fun setSortMode(mode: SortMode) {
@@ -230,12 +272,16 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             val updatedAll = state.allArticles.map {
                 it.copy(isBookmarked = updatedBookmarks.contains(it.id))
             }
+            val updatedKerala = state.keralaArticles.map {
+                it.copy(isBookmarked = updatedBookmarks.contains(it.id))
+            }
             val updatedSelected = state.selectedArticle?.let {
                 if (it.id == article.id) it.copy(isBookmarked = updatedBookmarks.contains(it.id)) else it
             }
             recomputeDerived(
                 state.copy(
                     allArticles = updatedAll,
+                    keralaArticles = updatedKerala,
                     selectedArticle = updatedSelected
                 )
             )
@@ -389,13 +435,67 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openArticle(article: NewsArticle?) {
+        if (article != null && _uiState.value.selectedArticle?.id == article.id) return
         _uiState.update { it.copy(selectedArticle = article) }
     }
 
-    private fun recomputeDerived(state: NewsUiState): NewsUiState {
-        val base = state.allArticles.filter { article ->
+    private fun recomputeDerived(state: NewsUiState): NewsUiState = NewsFeedFilter.compute(state)
+}
+
+object NewsFeedFilter {
+
+    private const val MAX_FRESHNESS_PENALTY = 24.0
+
+    /**
+     * Maximum acceptable positive clock skew between RSS publisher timestamps and local system time.
+     * Timestamps further in the future than 5 minutes are treated as malformed/untrusted (0L) so they
+     * cannot artificially dominate LATEST_FIRST or freshness-weighted impact ranking.
+     */
+    const val MAX_FUTURE_CLOCK_SKEW_MILLIS = 5 * 60_000L
+
+    fun validatedTimestamp(publishedAtMillis: Long, nowMillis: Long): Long {
+        if (publishedAtMillis <= 0L) return 0L
+        val safeNow = nowMillis.coerceAtLeast(0L)
+        if (publishedAtMillis > safeNow) {
+            val skew = publishedAtMillis - safeNow
+            return if (skew <= MAX_FUTURE_CLOCK_SKEW_MILLIS) safeNow else 0L
+        }
+        return publishedAtMillis
+    }
+
+    fun effectiveRankScore(article: NewsArticle, nowMillis: Long): Double {
+        val safeNow = nowMillis.coerceAtLeast(0L)
+        val validTs = validatedTimestamp(article.publishedAtMillis, safeNow)
+        if (validTs <= 0L) {
+            return article.impactScore.toDouble() - MAX_FRESHNESS_PENALTY
+        }
+        val ageMillis = (safeNow - validTs).coerceAtLeast(0L)
+        val ageHours = ageMillis.toDouble() / 3_600_000.0
+        val freshnessPenalty = (ageHours * 0.5).coerceAtMost(MAX_FRESHNESS_PENALTY)
+        return article.impactScore.toDouble() - freshnessPenalty
+    }
+
+    fun compute(state: NewsUiState, nowMillis: Long = System.currentTimeMillis()): NewsUiState {
+        val isMalayalamSelected = state.selectedCategory == NewsCategory.MALAYALAM
+        val includeKeralaInAll = !isMalayalamSelected &&
+            state.selectedCategory == NewsCategory.ALL &&
+            (state.searchQuery.isNotBlank() || state.bookmarksOnly)
+
+        val feedPool = when {
+            isMalayalamSelected -> state.keralaArticles
+            includeKeralaInAll -> (state.allArticles + state.keralaArticles).distinctBy { it.id }
+            else -> state.allArticles
+        }
+
+        val countPool = if (isMalayalamSelected) state.keralaArticles else state.allArticles
+
+        val base = feedPool.filter { article ->
             val matchesImpact = state.selectedImpact == null || article.impactLevel == state.selectedImpact
-            val matchesCategory = state.selectedCategory == NewsCategory.ALL || article.category == state.selectedCategory
+            val matchesCategory = when (state.selectedCategory) {
+                NewsCategory.ALL -> true
+                NewsCategory.MALAYALAM -> article.keralaCategory != null || article.category == NewsCategory.MALAYALAM
+                else -> article.category == state.selectedCategory
+            }
             val matchesBookmark = !state.bookmarksOnly || article.isBookmarked
             val matchesSearch = state.searchQuery.isBlank() ||
                 article.title.contains(state.searchQuery, ignoreCase = true) ||
@@ -404,24 +504,36 @@ class NewsViewModel(application: Application) : AndroidViewModel(application) {
             matchesImpact && matchesCategory && matchesBookmark && matchesSearch
         }
 
+        val safeNow = nowMillis.coerceAtLeast(0L)
         val sorted = when (state.sortMode) {
+            SortMode.LATEST_FIRST -> base.sortedWith(
+                compareByDescending<NewsArticle> { validatedTimestamp(it.publishedAtMillis, safeNow) }
+                    .thenByDescending { it.impactScore }
+                    .thenBy { it.id }
+            )
             SortMode.GROUPED_BY_IMPACT,
             SortMode.HIGH_IMPACT_FIRST -> base.sortedWith(
                 compareByDescending<NewsArticle> { it.impactLevel.priority }
-                    .thenByDescending { it.publishedAtMillis }
+                    .thenByDescending { effectiveRankScore(it, safeNow) }
+                    .thenByDescending { validatedTimestamp(it.publishedAtMillis, safeNow) }
+                    .thenBy { it.id }
             )
-            SortMode.LATEST_FIRST -> base.sortedByDescending { it.publishedAtMillis }
         }
 
         val grouped = sorted.groupBy { it.impactLevel }
 
+        val totalBookmarks = (state.allArticles + state.keralaArticles)
+            .distinctBy { it.id }
+            .count { it.isBookmarked }
+
         return state.copy(
             filteredArticles = sorted,
             groupedArticles = grouped,
-            highCount = state.allArticles.count { it.impactLevel == ImpactLevel.HIGH },
-            midCount = state.allArticles.count { it.impactLevel == ImpactLevel.MID },
-            lowCount = state.allArticles.count { it.impactLevel == ImpactLevel.LOW },
-            bookmarkCount = state.allArticles.count { it.isBookmarked }
+            activeTotalCount = countPool.size,
+            highCount = countPool.count { it.impactLevel == ImpactLevel.HIGH },
+            midCount = countPool.count { it.impactLevel == ImpactLevel.MID },
+            lowCount = countPool.count { it.impactLevel == ImpactLevel.LOW },
+            bookmarkCount = totalBookmarks
         )
     }
 }

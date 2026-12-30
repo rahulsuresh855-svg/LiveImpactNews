@@ -2,6 +2,7 @@ package com.liveimpact.news.data
 
 import android.content.Context
 import com.liveimpact.news.domain.ImpactLevel
+import com.liveimpact.news.domain.KeralaNewsCategory
 import com.liveimpact.news.domain.MarketAssetType
 import com.liveimpact.news.domain.MarketQuote
 import com.liveimpact.news.domain.NewsArticle
@@ -11,7 +12,14 @@ import com.liveimpact.news.domain.RefreshInterval
 import org.json.JSONArray
 import org.json.JSONObject
 
-class NewsStorage(context: Context) {
+interface KeralaNewsCache {
+    fun saveKeralaArticles(articles: List<NewsArticle>)
+    fun loadCachedKeralaArticles(): List<NewsArticle>
+    fun getKeralaLastSyncMillis(): Long
+    fun getBookmarkedIds(): Set<String>
+}
+
+class NewsStorage(context: Context) : KeralaNewsCache {
 
     private val prefs = context.getSharedPreferences("live_impact_news_prefs", Context.MODE_PRIVATE)
     private val lock = Any()
@@ -39,7 +47,7 @@ class NewsStorage(context: Context) {
 
     fun getLastSyncMillis(): Long = prefs.getLong(KEY_LAST_SYNC_MILLIS, 0L)
 
-    fun getBookmarkedIds(): Set<String> = synchronized(lock) { getBookmarkedIdsLocked() }
+    override fun getBookmarkedIds(): Set<String> = synchronized(lock) { getBookmarkedIdsLocked() }
 
     private fun getBookmarkedIdsLocked(): Set<String> =
         prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.toSet() ?: emptySet()
@@ -243,6 +251,25 @@ class NewsStorage(context: Context) {
         }
     }
 
+    override fun saveKeralaArticles(articles: List<NewsArticle>) {
+        synchronized(lock) {
+            prefs.edit()
+                .putString(KEY_KERALA_CACHED_ARTICLES, encodeArticles(articles.take(150)).toString())
+                .putLong(KEY_KERALA_LAST_SYNC_MILLIS, System.currentTimeMillis())
+                .apply()
+        }
+    }
+
+    override fun loadCachedKeralaArticles(): List<NewsArticle> {
+        synchronized(lock) {
+            val bookmarks = getBookmarkedIdsLocked()
+            return decodeArticles(prefs.getString(KEY_KERALA_CACHED_ARTICLES, null), bookmarks)
+                .sortedByDescending { it.publishedAtMillis }
+        }
+    }
+
+    override fun getKeralaLastSyncMillis(): Long = prefs.getLong(KEY_KERALA_LAST_SYNC_MILLIS, 0L)
+
     private fun encodeArticles(articles: List<NewsArticle>): JSONArray {
         val array = JSONArray()
         articles.forEach { article ->
@@ -258,6 +285,8 @@ class NewsStorage(context: Context) {
                     put("impactLevel", article.impactLevel.name)
                     put("impactScore", article.impactScore)
                     put("impactReason", article.impactReason)
+                    article.thumbnailUrl?.let { put("thumbnailUrl", it) }
+                    article.keralaCategory?.let { put("keralaCategory", it.name) }
                 }
             )
         }
@@ -272,6 +301,12 @@ class NewsStorage(context: Context) {
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
                     val id = obj.getString("id")
+                    val keralaCatName = obj.optString("keralaCategory", "")
+                    val keralaCat = if (keralaCatName.isNotBlank()) {
+                        KeralaNewsCategory.entries.find { it.name == keralaCatName }
+                    } else {
+                        null
+                    }
                     add(
                         NewsArticle(
                             id = id,
@@ -286,7 +321,9 @@ class NewsStorage(context: Context) {
                                 ?: ImpactLevel.LOW,
                             impactScore = obj.optInt("impactScore", 25),
                             impactReason = obj.optString("impactReason", ""),
-                            isBookmarked = bookmarks.contains(id)
+                            isBookmarked = bookmarks.contains(id),
+                            thumbnailUrl = obj.optString("thumbnailUrl", "").takeIf { it.isNotBlank() },
+                            keralaCategory = keralaCat
                         )
                     )
                 }
@@ -300,6 +337,8 @@ class NewsStorage(context: Context) {
         private const val KEY_CACHED_ARTICLES = "cached_articles"
         private const val KEY_BOOKMARKED_ARTICLES = "bookmarked_articles"
         private const val KEY_LAST_SYNC_MILLIS = "last_sync_millis"
+        private const val KEY_KERALA_CACHED_ARTICLES = "kerala_cached_articles"
+        private const val KEY_KERALA_LAST_SYNC_MILLIS = "kerala_last_sync_millis"
         private const val KEY_BOOKMARKS = "bookmarked_ids"
         private const val KEY_NOTIFIED_ORDERED = "notified_ids_ordered"
         private const val KEY_CUSTOM_FEEDS = "custom_feeds"

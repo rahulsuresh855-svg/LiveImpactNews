@@ -123,4 +123,14 @@ class RssNewsParserTest {
         val articles = RssNewsParser.parse(xml, feed)
         assertEquals(100, articles.size)
     }
+
+    @Test
+    fun `handles deeply nested namespaced XML safely without OOM`() {
+        val depth = 350
+        val openTags = (0 until depth).joinToString("") { i -> "<ns$i:wrap xmlns:ns$i=\"https://example.com/$i\">" }
+        val closeTags = (depth - 1 downTo 0).joinToString("") { i -> "</ns$i:wrap>" }
+        val xml = "<rss version=\"2.0\"><channel>$openTags<item><title>Nested</title><link>https://example.com/1</link></item>$closeTags</channel></rss>"
+        val articles = RssNewsParser.parse(xml, feed)
+        assertEquals(1, articles.size)
+    }
 }

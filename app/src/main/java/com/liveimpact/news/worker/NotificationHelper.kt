@@ -77,6 +77,7 @@ object NotificationHelper {
 
         return NotificationCompat.Builder(context, LIVE_SYNC_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
+            .setColor(0xFF22C55E.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -113,6 +114,7 @@ object NotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
+            .setColor(0xFFEF4444.toInt())
             .setContentTitle("HIGH IMPACT • ${article.sourceName}")
             .setContentText(article.title)
             .setStyle(

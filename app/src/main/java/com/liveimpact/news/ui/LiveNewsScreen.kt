@@ -5,15 +5,24 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,14 +31,19 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,37 +59,40 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -92,6 +109,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -99,6 +119,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.liveimpact.news.LiveImpactApp
 import com.liveimpact.news.domain.ImpactLevel
 import com.liveimpact.news.domain.MarketAssetType
 import com.liveimpact.news.domain.MarketQuote
@@ -106,6 +128,8 @@ import com.liveimpact.news.domain.NewsArticle
 import com.liveimpact.news.domain.NewsCategory
 import com.liveimpact.news.domain.RefreshInterval
 import com.liveimpact.news.domain.SortMode
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -145,12 +169,20 @@ fun LiveNewsScreen(
     onDismissBanner: () -> Unit
 ) {
     val context = LocalContext.current
+    val readerRepo = remember(context) {
+        (context.applicationContext as LiveImpactApp).readerRepository
+    }
+    val reducedMotion = rememberReducedMotion()
+    val hazeState = remember { HazeState() }
+    val listState = rememberLazyListState()
+
     var showSearch by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showMarketSheet by remember { mutableStateOf(false) }
     var pendingHttpUrl by remember { mutableStateOf<String?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
+    val hasModalOpen = showSettings || showMarketSheet || state.selectedArticle != null || pendingHttpUrl != null
 
     LaunchedEffect(showSearch) {
         if (showSearch && state.searchQuery.isEmpty()) {
@@ -158,213 +190,406 @@ fun LiveNewsScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Live Impact",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            BlinkingGreenLight(
-                                isRefreshing = state.isRefreshing,
-                                onClick = onRefresh
-                            )
-                        }
-                        Text(
-                            text = formatSyncSubtitle(state, countdownSeconds),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            if (state.isBriefingActive) onStopBriefing() else onStartBriefing()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = if (state.isBriefingActive) Icons.Default.Stop else Icons.Default.Headphones,
-                            contentDescription = if (state.isBriefingActive) "Stop audio briefing" else "Play high impact audio briefing",
-                            tint = if (state.isBriefingActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (showSearch) {
-                                showSearch = false
-                                onSearchQueryChange("")
-                            } else {
-                                showSearch = true
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
-                            contentDescription = if (showSearch) "Close search" else "Search news"
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort mode")
-                        }
-                        DropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false }
-                        ) {
-                            SortMode.entries.forEach { mode ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = mode.label,
-                                            fontWeight = if (mode == state.sortMode) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = {
-                                        onSelectSortMode(mode)
-                                        showSortMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh now")
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings and sources")
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            if (state.isBriefingActive && state.briefingQueue.isNotEmpty()) {
-                val current = state.briefingQueue.getOrNull(state.briefingIndex)
-                if (current != null) {
-                    BriefingMiniPlayer(
-                        article = current,
-                        index = state.briefingIndex,
-                        total = state.briefingQueue.size,
-                        onPrev = onPrevBriefing,
-                        onNext = onNextBriefing,
-                        onStop = onStopBriefing
-                    )
-                }
-            }
-        }
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            if (state.isRefreshing) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
+    val navItems = remember {
+        listOf(
+            FloatingNavItem("feed", "Home", Icons.Default.Home),
+            FloatingNavItem("markets", "Markets", Icons.AutoMirrored.Filled.ShowChart),
+            FloatingNavItem("saved", "Saved", Icons.Default.Bookmark),
+            FloatingNavItem("search", "Search", Icons.Default.Search)
+        )
+    }
+    val selectedNavId = when {
+        showMarketSheet -> "markets"
+        state.bookmarksOnly -> "saved"
+        showSearch -> "search"
+        else -> "feed"
+    }
 
-            state.statusBannerMessage?.let { msg ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .liquidGlassBackdropBlur(active = hasModalOpen, reducedMotion = reducedMotion)
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = onDismissBanner) {
-                            Text("Dismiss")
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Live Impact",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                BlinkingGreenLight(
+                                    isRefreshing = state.isRefreshing,
+                                    reducedMotion = reducedMotion,
+                                    onClick = onRefresh
+                                )
+                            }
+                            Text(
+                                text = formatSyncSubtitle(state, countdownSeconds),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    }
-                }
-            }
 
-            if (showSearch) {
-                OutlinedTextField(
-                    value = state.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .focusRequester(searchFocusRequester),
-                    placeholder = { Text("Search headlines, sources, or topics…") },
-                    singleLine = true,
-                    trailingIcon = {
-                        if (state.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        LiquidGlassSurface(
+                            darkTheme = state.isDarkMode,
+                            tier = LiquidGlassTier.CHROME,
+                            shape = RoundedCornerShape(LiquidGlassTokens.CornerPill),
+                            hazeState = hazeState
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (state.isBriefingActive) onStopBriefing() else onStartBriefing()
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.isBriefingActive) Icons.Default.Stop else Icons.Default.Headphones,
+                                        contentDescription = if (state.isBriefingActive) "Stop audio briefing" else "Play high impact audio briefing",
+                                        tint = if (state.isBriefingActive) LiveGreen else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (showSearch) {
+                                            showSearch = false
+                                            onSearchQueryChange("")
+                                        } else {
+                                            showSearch = true
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
+                                        contentDescription = if (showSearch) "Close search" else "Search news",
+                                        tint = if (state.isDarkMode) DarkIconTint else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Box {
+                                    IconButton(onClick = { showSortMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                                            contentDescription = "Sort and filter mode",
+                                            tint = if (state.isDarkMode) DarkIconTint else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSortMenu,
+                                        onDismissRequest = { showSortMenu = false },
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        SortMode.entries.forEach { mode ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = mode.label,
+                                                        fontWeight = if (mode == state.sortMode) FontWeight.Bold else FontWeight.Normal
+                                                    )
+                                                },
+                                                colors = MenuDefaults.itemColors(
+                                                    textColor = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                onClick = {
+                                                    onSelectSortMode(mode)
+                                                    showSortMenu = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(onClick = { showSettings = true }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = "Settings and sources",
+                                        tint = if (state.isDarkMode) DarkIconTint else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                )
-            }
-
-            ImpactSummaryBar(
-                state = state,
-                onSelectImpact = onSelectImpact,
-                onToggleBookmarksOnly = onToggleBookmarksOnly
-            )
-
-            CategoryFilterRow(
-                selectedCategory = state.selectedCategory,
-                onSelectCategory = onSelectCategory
-            )
-
-            MarketWatchStrip(
-                quotes = state.marketQuotes,
-                isRefreshing = state.isMarketRefreshing,
-                darkTheme = state.isDarkMode,
-                onOpenAll = { showMarketSheet = true }
-            )
-
-            PullToRefreshBox(
-                isRefreshing = state.isRefreshing,
-                onRefresh = onRefresh,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                val articles = state.filteredArticles
-                if (articles.isEmpty()) {
-                    EmptyNewsState(
-                        isRefreshing = state.isRefreshing,
-                        onRefresh = onRefresh
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    AnimatedVisibility(
+                        visible = state.isRefreshing,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
                     ) {
-                        if (state.sortMode == SortMode.GROUPED_BY_IMPACT && state.selectedImpact == null) {
-                            listOf(ImpactLevel.HIGH, ImpactLevel.MID, ImpactLevel.LOW).forEach { level ->
-                                val sectionItems = state.groupedArticles[level].orEmpty()
-                                if (sectionItems.isNotEmpty()) {
-                                    item(key = "header_${level.name}") {
-                                        ImpactSectionHeader(
-                                            level = level,
-                                            count = sectionItems.size,
-                                            darkTheme = state.isDarkMode
-                                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .height(2.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+            },
+            bottomBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (state.isBriefingActive && state.briefingQueue.isNotEmpty()) {
+                        val current = state.briefingQueue.getOrNull(state.briefingIndex)
+                        if (current != null) {
+                            BriefingMiniPlayer(
+                                article = current,
+                                index = state.briefingIndex,
+                                total = state.briefingQueue.size,
+                                darkTheme = state.isDarkMode,
+                                hazeState = hazeState,
+                                onPrev = onPrevBriefing,
+                                onNext = onNextBriefing,
+                                onStop = onStopBriefing
+                            )
+                        }
+                    }
+                    FloatingGlassNavBar(
+                        items = navItems,
+                        selectedId = selectedNavId,
+                        onSelect = { id ->
+                            when (id) {
+                                "feed" -> {
+                                    showMarketSheet = false
+                                    if (state.bookmarksOnly) onToggleBookmarksOnly()
+                                    if (showSearch) {
+                                        showSearch = false
+                                        onSearchQueryChange("")
                                     }
+                                }
+                                "markets" -> showMarketSheet = true
+                                "saved" -> {
+                                    showMarketSheet = false
+                                    onToggleBookmarksOnly()
+                                }
+                                "search" -> {
+                                    showMarketSheet = false
+                                    if (showSearch) {
+                                        showSearch = false
+                                        onSearchQueryChange("")
+                                    } else {
+                                        showSearch = true
+                                    }
+                                }
+                            }
+                        },
+                        darkTheme = state.isDarkMode,
+                        hazeState = hazeState
+                    )
+                }
+            }
+        ) { paddingValues ->
+            LiquidGlassBackdrop(
+                darkTheme = state.isDarkMode,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .haze(state = hazeState)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = paddingValues.calculateTopPadding())
+                ) {
+                    AnimatedVisibility(
+                        visible = state.statusBannerMessage != null,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        state.statusBannerMessage?.let { msg ->
+                            LiquidGlassSurface(
+                                darkTheme = state.isDarkMode,
+                                tier = LiquidGlassTier.ELEVATED,
+                                shape = RoundedCornerShape(LiquidGlassTokens.CornerControl),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = onDismissBanner) {
+                                        Text("Dismiss")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showSearch,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        LiquidGlassSurface(
+                            darkTheme = state.isDarkMode,
+                            tier = LiquidGlassTier.CHROME,
+                            shape = RoundedCornerShape(LiquidGlassTokens.CornerControl),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = state.searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester),
+                                placeholder = {
+                                    Text(
+                                        text = "Search headlines, sources, or topics…",
+                                        color = if (state.isDarkMode) DarkPlaceholderText else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    cursorColor = MaterialTheme.colorScheme.primary,
+                                    focusedPlaceholderColor = if (state.isDarkMode) DarkPlaceholderText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unfocusedPlaceholderColor = if (state.isDarkMode) DarkPlaceholderText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    focusedTrailingIconColor = if (state.isDarkMode) DarkIconTint else MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent
+                                ),
+                                trailingIcon = {
+                                    if (state.searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { onSearchQueryChange("") }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    CategoryFilterRow(
+                        selectedCategory = state.selectedCategory,
+                        darkTheme = state.isDarkMode,
+                        onSelectCategory = onSelectCategory
+                    )
+
+                    ImpactSummaryBar(
+                        state = state,
+                        darkTheme = state.isDarkMode,
+                        onSelectImpact = onSelectImpact,
+                        onToggleBookmarksOnly = onToggleBookmarksOnly
+                    )
+
+                    MarketWatchStrip(
+                        quotes = state.marketQuotes,
+                        isRefreshing = state.isMarketRefreshing,
+                        darkTheme = state.isDarkMode,
+                        onOpenAll = { showMarketSheet = true }
+                    )
+
+                    val activeRefreshing = state.isRefreshing ||
+                        (state.selectedCategory == NewsCategory.MALAYALAM && state.isKeralaRefreshing)
+                    PullToRefreshBox(
+                        isRefreshing = activeRefreshing,
+                        onRefresh = onRefresh,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        val articles = state.filteredArticles
+                        if (articles.isEmpty()) {
+                            EmptyNewsState(
+                                isRefreshing = activeRefreshing,
+                                onRefresh = onRefresh
+                            )
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 8.dp,
+                                    bottom = 118.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.navigationBarsPadding()
+                            ) {
+                                if (state.selectedCategory != NewsCategory.MALAYALAM &&
+                                    state.sortMode == SortMode.GROUPED_BY_IMPACT &&
+                                    state.selectedImpact == null
+                                ) {
+                                    listOf(ImpactLevel.HIGH, ImpactLevel.MID, ImpactLevel.LOW).forEach { level ->
+                                        val sectionItems = state.groupedArticles[level].orEmpty()
+                                        if (sectionItems.isNotEmpty()) {
+                                            item(key = "hdr_${level.name}") {
+                                                EditorialSectionTitle(
+                                                    title = level.label,
+                                                    count = sectionItems.size
+                                                )
+                                            }
+                                            items(
+                                                items = sectionItems,
+                                                key = { it.id }
+                                            ) { article ->
+                                                NewsArticleCard(
+                                                    article = article,
+                                                    darkTheme = state.isDarkMode,
+                                                    isSpeaking = state.speakingArticleId == article.id,
+                                                    readerRepo = readerRepo,
+                                                    onClick = { onOpenArticle(article) },
+                                                    onBookmarkClick = { onToggleBookmark(article) },
+                                                    onSpeakClick = { onToggleSpeak(article) },
+                                                    onShareClick = { shareArticle(context, article) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
                                     items(
-                                        items = sectionItems,
+                                        items = articles,
                                         key = { it.id }
                                     ) { article ->
                                         NewsArticleCard(
                                             article = article,
                                             darkTheme = state.isDarkMode,
                                             isSpeaking = state.speakingArticleId == article.id,
+                                            readerRepo = readerRepo,
                                             onClick = { onOpenArticle(article) },
                                             onBookmarkClick = { onToggleBookmark(article) },
                                             onSpeakClick = { onToggleSpeak(article) },
@@ -372,21 +597,6 @@ fun LiveNewsScreen(
                                         )
                                     }
                                 }
-                            }
-                        } else {
-                            items(
-                                items = articles,
-                                key = { it.id }
-                            ) { article ->
-                                NewsArticleCard(
-                                    article = article,
-                                    darkTheme = state.isDarkMode,
-                                    isSpeaking = state.speakingArticleId == article.id,
-                                    onClick = { onOpenArticle(article) },
-                                    onBookmarkClick = { onToggleBookmark(article) },
-                                    onSpeakClick = { onToggleSpeak(article) },
-                                    onShareClick = { shareArticle(context, article) }
-                                )
                             }
                         }
                     }
@@ -418,6 +628,9 @@ fun LiveNewsScreen(
     pendingHttpUrl?.let { insecureUrl ->
         AlertDialog(
             onDismissRequest = { pendingHttpUrl = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = if (state.isDarkMode) DarkBodyText else MaterialTheme.colorScheme.onSurfaceVariant,
             title = { Text("Unencrypted HTTP Link") },
             text = {
                 Text("This external article uses an unencrypted http:// link instead of HTTPS. Open it in your browser anyway?")
@@ -441,20 +654,40 @@ fun LiveNewsScreen(
     }
 
     if (showSettings) {
-        SettingsDialog(
-            state = state,
-            onDismiss = { showSettings = false },
-            onSetRefreshInterval = onSetRefreshInterval,
-            onToggleDarkMode = onToggleDarkMode,
-            onToggleHighImpactAlerts = onToggleHighImpactAlerts,
-            onToggleLiveNotification = onToggleLiveNotification,
-            onAddCustomFeed = onAddCustomFeed,
-            onRemoveCustomFeed = onRemoveCustomFeed
-        )
+        ModalBottomSheet(
+            onDismissRequest = { showSettings = false },
+            containerColor = glassFillColor(LiquidGlassTier.ELEVATED, state.isDarkMode),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(
+                topStart = LiquidGlassTokens.CornerSheet,
+                topEnd = LiquidGlassTokens.CornerSheet
+            ),
+            scrimColor = Color.Black.copy(alpha = if (state.isDarkMode) 0.56f else 0.30f)
+        ) {
+            SettingsSheet(
+                state = state,
+                onDismiss = { showSettings = false },
+                onSetRefreshInterval = onSetRefreshInterval,
+                onToggleDarkMode = onToggleDarkMode,
+                onToggleHighImpactAlerts = onToggleHighImpactAlerts,
+                onToggleLiveNotification = onToggleLiveNotification,
+                onAddCustomFeed = onAddCustomFeed,
+                onRemoveCustomFeed = onRemoveCustomFeed
+            )
+        }
     }
 
     if (showMarketSheet) {
-        ModalBottomSheet(onDismissRequest = { showMarketSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showMarketSheet = false },
+            containerColor = glassFillColor(LiquidGlassTier.ELEVATED, state.isDarkMode),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(
+                topStart = LiquidGlassTokens.CornerSheet,
+                topEnd = LiquidGlassTokens.CornerSheet
+            ),
+            scrimColor = Color.Black.copy(alpha = if (state.isDarkMode) 0.56f else 0.30f)
+        ) {
             MarketWatchSheet(
                 quotes = state.marketQuotes,
                 isRefreshing = state.isMarketRefreshing,
@@ -473,32 +706,40 @@ fun LiveNewsScreen(
 @Composable
 private fun BlinkingGreenLight(
     isRefreshing: Boolean,
+    reducedMotion: Boolean,
     onClick: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "blinking_green_light")
-    val blinkAlpha by infiniteTransition.animateColor(
-        initialValue = LiveGreen,
-        targetValue = LiveGreen.copy(alpha = 0.08f),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isRefreshing) 250 else 550),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "blink_core"
-    )
-    val haloColor by infiniteTransition.animateColor(
-        initialValue = LiveGreen.copy(alpha = 0.35f),
-        targetValue = LiveGreen.copy(alpha = 0.02f),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isRefreshing) 250 else 550),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "blink_halo"
-    )
+    val coreColor: Color
+    val haloColor: Color
+    if (reducedMotion) {
+        coreColor = LiveGreen
+        haloColor = LiveGreen.copy(alpha = 0.24f)
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "blinking_green_light")
+        coreColor = infiniteTransition.animateColor(
+            initialValue = LiveGreen,
+            targetValue = LiveGreen.copy(alpha = 0.14f),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (isRefreshing) 250 else 600),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "blink_core"
+        ).value
+        haloColor = infiniteTransition.animateColor(
+            initialValue = LiveGreen.copy(alpha = 0.36f),
+            targetValue = LiveGreen.copy(alpha = 0.04f),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (isRefreshing) 250 else 600),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "blink_halo"
+        ).value
+    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(22.dp)
+            .size(32.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .semantics {
@@ -519,7 +760,7 @@ private fun BlinkingGreenLight(
             modifier = Modifier
                 .size(10.dp)
                 .clip(CircleShape)
-                .background(blinkAlpha)
+                .background(coreColor)
         )
     }
 }
@@ -529,51 +770,63 @@ private fun BriefingMiniPlayer(
     article: NewsArticle,
     index: Int,
     total: Int,
+    darkTheme: Boolean,
+    hazeState: HazeState,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onStop: () -> Unit
 ) {
-    Surface(
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        LiquidGlassSurface(
+            darkTheme = darkTheme,
+            tier = LiquidGlassTier.CHROME,
+            shape = RoundedCornerShape(LiquidGlassTokens.CornerChrome),
+            shadowElevation = 6.dp,
+            hazeState = hazeState,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(
-                imageVector = Icons.Default.Headphones,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Briefing ${index + 1}/$total • ${article.impactLevel.label}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Headphones,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
                 )
-                Text(
-                    text = article.title,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = onPrev, enabled = index > 0) {
-                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous briefing story")
-            }
-            IconButton(onClick = onNext, enabled = index < total - 1) {
-                Icon(Icons.Default.SkipNext, contentDescription = "Next briefing story")
-            }
-            IconButton(onClick = onStop) {
-                Icon(Icons.Default.Stop, contentDescription = "Stop audio briefing")
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Briefing ${index + 1}/$total • ${article.impactLevel.label}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = article.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onPrev, enabled = index > 0) {
+                    Icon(Icons.Default.SkipPrevious, contentDescription = "Previous briefing story")
+                }
+                IconButton(onClick = onNext, enabled = index < total - 1) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "Next briefing story")
+                }
+                IconButton(onClick = onStop) {
+                    Icon(Icons.Default.Stop, contentDescription = "Stop audio briefing")
+                }
             }
         }
     }
@@ -582,89 +835,11 @@ private fun BriefingMiniPlayer(
 @Composable
 private fun ImpactSummaryBar(
     state: NewsUiState,
+    darkTheme: Boolean,
     onSelectImpact: (ImpactLevel?) -> Unit,
     onToggleBookmarksOnly: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        FilterChip(
-            selected = state.selectedImpact == null && !state.bookmarksOnly,
-            onClick = {
-                onSelectImpact(null)
-                if (state.bookmarksOnly) onToggleBookmarksOnly()
-            },
-            label = { Text("All (${state.allArticles.size})") }
-        )
-        FilterChip(
-            selected = state.selectedImpact == ImpactLevel.HIGH,
-            onClick = {
-                onSelectImpact(if (state.selectedImpact == ImpactLevel.HIGH) null else ImpactLevel.HIGH)
-            },
-            label = { Text("High (${state.highCount})") },
-            leadingIcon = {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(HighImpactColor)
-                )
-            }
-        )
-        FilterChip(
-            selected = state.selectedImpact == ImpactLevel.MID,
-            onClick = {
-                onSelectImpact(if (state.selectedImpact == ImpactLevel.MID) null else ImpactLevel.MID)
-            },
-            label = { Text("Mid (${state.midCount})") },
-            leadingIcon = {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(MidImpactColor)
-                )
-            }
-        )
-        FilterChip(
-            selected = state.selectedImpact == ImpactLevel.LOW,
-            onClick = {
-                onSelectImpact(if (state.selectedImpact == ImpactLevel.LOW) null else ImpactLevel.LOW)
-            },
-            label = { Text("Low (${state.lowCount})") },
-            leadingIcon = {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(LowImpactColor)
-                )
-            }
-        )
-        FilterChip(
-            selected = state.bookmarksOnly,
-            onClick = onToggleBookmarksOnly,
-            label = { Text("Saved (${state.bookmarkCount})") },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Bookmark,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        )
-    }
-}
-
-@Composable
-private fun CategoryFilterRow(
-    selectedCategory: NewsCategory,
-    onSelectCategory: (NewsCategory) -> Unit
-) {
+    val compactPillPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -672,54 +847,180 @@ private fun CategoryFilterRow(
             .padding(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        NewsCategory.entries.forEach { category ->
-            FilterChip(
-                selected = selectedCategory == category,
-                onClick = { onSelectCategory(category) },
-                label = { Text(category.label) }
+        LiquidGlassPill(
+            selected = state.selectedImpact == null && !state.bookmarksOnly,
+            onClick = {
+                onSelectImpact(null)
+                if (state.bookmarksOnly) onToggleBookmarksOnly()
+            },
+            darkTheme = darkTheme,
+            paddingValues = compactPillPadding,
+            contentDescriptionText = "All stories, ${state.activeTotalCount}"
+        ) {
+            Text(
+                text = "All (${state.activeTotalCount})",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                ),
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        LiquidGlassPill(
+            selected = state.selectedImpact == ImpactLevel.HIGH,
+            onClick = {
+                onSelectImpact(if (state.selectedImpact == ImpactLevel.HIGH) null else ImpactLevel.HIGH)
+            },
+            darkTheme = darkTheme,
+            accentColor = HighImpactColor,
+            paddingValues = compactPillPadding,
+            contentDescriptionText = "High impact, ${state.highCount}"
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(HighImpactColor)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "High (${state.highCount})",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                ),
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        LiquidGlassPill(
+            selected = state.selectedImpact == ImpactLevel.MID,
+            onClick = {
+                onSelectImpact(if (state.selectedImpact == ImpactLevel.MID) null else ImpactLevel.MID)
+            },
+            darkTheme = darkTheme,
+            accentColor = MidImpactColor,
+            paddingValues = compactPillPadding,
+            contentDescriptionText = "Mid impact, ${state.midCount}"
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(MidImpactColor)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "Mid (${state.midCount})",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                ),
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        LiquidGlassPill(
+            selected = state.selectedImpact == ImpactLevel.LOW,
+            onClick = {
+                onSelectImpact(if (state.selectedImpact == ImpactLevel.LOW) null else ImpactLevel.LOW)
+            },
+            darkTheme = darkTheme,
+            accentColor = LowImpactColor,
+            paddingValues = compactPillPadding,
+            contentDescriptionText = "Low impact, ${state.lowCount}"
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(LowImpactColor)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "Low (${state.lowCount})",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                ),
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        LiquidGlassPill(
+            selected = state.bookmarksOnly,
+            onClick = onToggleBookmarksOnly,
+            darkTheme = darkTheme,
+            paddingValues = compactPillPadding,
+            contentDescriptionText = "Saved stories, ${state.bookmarkCount}"
+        ) {
+            Icon(
+                imageVector = Icons.Default.Bookmark,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "Saved (${state.bookmarkCount})",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                ),
+                fontWeight = FontWeight.SemiBold
             )
         }
     }
 }
 
 @Composable
-private fun ImpactSectionHeader(
-    level: ImpactLevel,
-    count: Int,
-    darkTheme: Boolean
+private fun CategoryFilterRow(
+    selectedCategory: NewsCategory,
+    darkTheme: Boolean,
+    onSelectCategory: (NewsCategory) -> Unit
 ) {
-    val accent = impactAccentColor(level)
-    val textColor = impactTextColor(level, darkTheme)
-    val bg = impactContainerColor(level, darkTheme)
-    Surface(
-        color = bg,
-        shape = RoundedCornerShape(10.dp),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 2.dp)
-            .semantics { heading() }
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 1.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ImpactBars(level = level, accent = accent)
-                Spacer(modifier = Modifier.width(8.dp))
+        NewsCategory.entries.forEach { category ->
+            val label = if (category == NewsCategory.TECH) "Technology" else category.label
+            LiquidGlassPill(
+                selected = selectedCategory == category,
+                onClick = { onSelectCategory(category) },
+                darkTheme = darkTheme,
+                paddingValues = PaddingValues(horizontal = 11.dp, vertical = 4.dp)
+            ) {
                 Text(
-                    text = level.label.uppercase(Locale.ROOT),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = textColor
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selectedCategory == category) FontWeight.Bold else FontWeight.Medium
                 )
             }
-            Text(
-                text = "$count stories",
-                style = MaterialTheme.typography.labelMedium,
-                color = textColor
-            )
         }
+    }
+}
+
+@Composable
+private fun EditorialSectionTitle(
+    title: String,
+    count: Int
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 2.dp)
+            .semantics { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Text(
+            text = "$count",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -748,6 +1049,7 @@ private fun NewsArticleCard(
     article: NewsArticle,
     darkTheme: Boolean,
     isSpeaking: Boolean,
+    readerRepo: com.liveimpact.news.data.ArticleReaderRepository,
     onClick: () -> Unit,
     onBookmarkClick: () -> Unit,
     onSpeakClick: () -> Unit,
@@ -756,15 +1058,37 @@ private fun NewsArticleCard(
     val accent = impactAccentColor(article.impactLevel)
     val textColor = impactTextColor(article.impactLevel, darkTheme)
     val container = impactContainerColor(article.impactLevel, darkTheme)
+    val reducedMotion = rememberReducedMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) 0.985f else 1f,
+        animationSpec = GlassMotion.snappy(reducedMotion),
+        label = "card_press_scale"
+    )
 
-    Card(
+    LiquidGlassSurface(
+        darkTheme = darkTheme,
+        tier = LiquidGlassTier.CARD,
+        shape = RoundedCornerShape(LiquidGlassTokens.CornerCard),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-        shape = RoundedCornerShape(14.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            .then(
+                if (pressScale != 1f) {
+                    Modifier.graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .clip(RoundedCornerShape(LiquidGlassTokens.CornerCard))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
     ) {
         Column(
             modifier = Modifier
@@ -773,11 +1097,23 @@ private fun NewsArticleCard(
                     drawRect(
                         color = accent,
                         topLeft = Offset.Zero,
-                        size = Size(5.dp.toPx(), size.height)
+                        size = Size(4.dp.toPx(), size.height)
                     )
                 }
-                .padding(start = 17.dp, end = 14.dp, top = 14.dp, bottom = 10.dp)
+                .padding(start = 18.dp, end = 16.dp, top = 14.dp, bottom = 8.dp)
         ) {
+            if (!article.thumbnailUrl.isNullOrBlank()) {
+                KeralaThumbnailImage(
+                    url = article.thumbnailUrl,
+                    readerRepo = readerRepo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -785,17 +1121,19 @@ private fun NewsArticleCard(
             ) {
                 Surface(
                     color = container,
-                    shape = RoundedCornerShape(6.dp)
+                    shape = RoundedCornerShape(8.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ImpactBars(level = article.impactLevel, accent = accent)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "${article.impactLevel.label.uppercase(Locale.ROOT)} • ${article.impactScore}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                            ),
                             fontWeight = FontWeight.Bold,
                             color = textColor
                         )
@@ -804,16 +1142,22 @@ private fun NewsArticleCard(
 
                 Text(
                     text = formatArticleTime(article.publishedAtMillis),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
                 text = article.title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    lineHeight = if (article.keralaCategory != null) 24.sp else 22.sp
+                ),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
@@ -822,52 +1166,64 @@ private fun NewsArticleCard(
 
             Text(
                 text = article.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    lineHeight = if (article.keralaCategory != null) 22.sp else 20.sp
+                ),
+                color = if (darkTheme) DarkBodyText else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "${article.sourceName} • ${article.category.label} • ${article.impactReason}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onSpeakClick) {
-                    Icon(
-                        imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = if (isSpeaking) "Stop listening" else "Listen to story",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (isSpeaking) "Stop" else "Listen")
-                }
+                val categoryDisplay = article.keralaCategory?.label ?: article.category.label
+                Text(
+                    text = "${article.sourceName} • $categoryDisplay",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onSpeakClick,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = if (isSpeaking) LiveGreen else MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isSpeaking) "Stop listening" else "Listen to story",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (isSpeaking) "Stop" else "Listen")
+                    }
                 IconButton(onClick = onBookmarkClick) {
                     Icon(
                         imageVector = if (article.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         contentDescription = if (article.isBookmarked) "Remove bookmark" else "Bookmark story",
-                        tint = if (article.isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = when {
+                            article.isBookmarked -> MaterialTheme.colorScheme.primary
+                            darkTheme -> DarkIconTint
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
                 IconButton(onClick = onShareClick) {
                     Icon(
                         imageVector = Icons.Default.Share,
                         contentDescription = "Share story",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (darkTheme) DarkIconTint else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
                 }
             }
         }
@@ -984,7 +1340,7 @@ private fun ArticleDetailSheet(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsDialog(
+private fun SettingsSheet(
     state: NewsUiState,
     onDismiss: () -> Unit,
     onSetRefreshInterval: (RefreshInterval) -> Unit,
@@ -997,15 +1353,41 @@ private fun SettingsDialog(
     var feedName by remember { mutableStateOf("") }
     var feedUrl by remember { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Settings & Live Sources") },
-        text = {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .navigationBarsPadding()
+            .padding(bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Settings & Live Sources",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            TextButton(onClick = onDismiss) {
+                Text("Done")
+            }
+        }
+
+        LiquidGlassSurface(
+            darkTheme = state.isDarkMode,
+            tier = LiquidGlassTier.CARD,
+            shape = RoundedCornerShape(LiquidGlassTokens.CornerCard),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = "Auto-Refresh Interval",
@@ -1013,34 +1395,56 @@ private fun SettingsDialog(
                     fontWeight = FontWeight.Bold
                 )
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     RefreshInterval.entries.forEach { interval ->
-                        FilterChip(
+                        LiquidGlassPill(
                             selected = state.refreshInterval == interval,
                             onClick = { onSetRefreshInterval(interval) },
-                            label = {
-                                Text(
-                                    if (interval == RefreshInterval.NORMAL) "${interval.label} (Rec)" else interval.label
-                                )
-                            }
-                        )
+                            darkTheme = state.isDarkMode,
+                            paddingValues = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = if (interval == RefreshInterval.NORMAL) "${interval.label} (Rec)" else interval.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
+            }
+        }
 
+        LiquidGlassSurface(
+            darkTheme = state.isDarkMode,
+            tier = LiquidGlassTier.CARD,
+            shape = RoundedCornerShape(LiquidGlassTokens.CornerCard),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Alerts & Appearance",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(
                             imageVector = Icons.Default.NotificationsActive,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text("High Impact Alerts")
                     }
                     Switch(
@@ -1048,6 +1452,8 @@ private fun SettingsDialog(
                         onCheckedChange = onToggleHighImpactAlerts
                     )
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1063,7 +1469,7 @@ private fun SettingsDialog(
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text("Live Background Notification")
                             Text(
@@ -1079,28 +1485,43 @@ private fun SettingsDialog(
                     )
                 }
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(
                             imageVector = if (state.isDarkMode) Icons.Default.DarkMode else Icons.Default.LightMode,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("AMOLED Dark Mode")
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Dark Glass Theme")
                     }
                     Switch(
                         checked = state.isDarkMode,
                         onCheckedChange = { onToggleDarkMode() }
                     )
                 }
+            }
+        }
 
-                if (state.feedHealth.isNotEmpty()) {
-                    HorizontalDivider()
+        if (state.feedHealth.isNotEmpty()) {
+            LiquidGlassSurface(
+                darkTheme = state.isDarkMode,
+                tier = LiquidGlassTier.CARD,
+                shape = RoundedCornerShape(LiquidGlassTokens.CornerCard),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = "Source Health",
                         style = MaterialTheme.typography.labelLarge,
@@ -1124,14 +1545,29 @@ private fun SettingsDialog(
                             }
                             Text(
                                 text = if (health.isOk) "${health.articleCount} items" else (health.error ?: "Error"),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                                ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
+            }
+        }
 
-                HorizontalDivider()
+        LiquidGlassSurface(
+            darkTheme = state.isDarkMode,
+            tier = LiquidGlassTier.CARD,
+            shape = RoundedCornerShape(LiquidGlassTokens.CornerCard),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Custom RSS / Atom Feeds",
                     style = MaterialTheme.typography.labelLarge,
@@ -1159,11 +1595,21 @@ private fun SettingsDialog(
                     }
                 }
 
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    cursorColor = MaterialTheme.colorScheme.primary,
+                    focusedLabelColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedLabelColor = if (state.isDarkMode) DarkPlaceholderText else MaterialTheme.colorScheme.onSurfaceVariant,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                )
                 OutlinedTextField(
                     value = feedName,
                     onValueChange = { feedName = it },
                     label = { Text("Source Name") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1171,6 +1617,7 @@ private fun SettingsDialog(
                     onValueChange = { feedUrl = it },
                     label = { Text("RSS / Atom URL (https://...)") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(
@@ -1180,6 +1627,12 @@ private fun SettingsDialog(
                         feedUrl = ""
                     },
                     enabled = feedUrl.trim().startsWith("https://", ignoreCase = true),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContentColor = if (state.isDarkMode) DarkDisabledText else MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1187,13 +1640,75 @@ private fun SettingsDialog(
                     Text("Add Live Feed")
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Done")
+        }
+
+        LiquidGlassSurface(
+            darkTheme = state.isDarkMode,
+            tier = LiquidGlassTier.CARD,
+            shape = RoundedCornerShape(LiquidGlassTokens.CornerCard),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        tint = LiveGreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Reader Mode & Ad Blocker",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "Clean Reader extracts distraction-free editorial text over HTTPS. Web View blocks known ad/tracker domains with JavaScript disabled by default; both can be toggled per article.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
-    )
+
+        LiquidGlassSurface(
+            darkTheme = state.isDarkMode,
+            tier = LiquidGlassTier.CARD,
+            shape = RoundedCornerShape(LiquidGlassTokens.CornerCard),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "About Live Impact News",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "Version 1.4.0 • Pure AMOLED editorial news & market monitor.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1202,15 +1717,18 @@ private fun EmptyNewsState(
     onRefresh: () -> Unit
 ) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = if (isRefreshing) "Fetching live news…" else "No matching news stories",
-                style = MaterialTheme.typography.titleMedium
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             if (!isRefreshing) {
                 Button(onClick = onRefresh) {
                     Text("Refresh Live Feeds")
@@ -1258,13 +1776,12 @@ private fun shareArticle(context: Context, article: NewsArticle) {
 
 private fun openUrlInBrowser(context: Context, url: String) {
     try {
-        val uri = Uri.parse(url.trim())
-        val scheme = uri.scheme?.lowercase(Locale.ROOT)
-        if (scheme != "https" && scheme != "http") {
+        val trimmed = url.trim()
+        if (!com.liveimpact.news.domain.ArticleUrlPolicy.isSafeExternalUrl(trimmed)) {
             Toast.makeText(context, "Blocked unsafe link scheme", Toast.LENGTH_SHORT).show()
             return
         }
-        val intent = Intent(Intent.ACTION_VIEW, uri)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(context, "No browser app found to open link", Toast.LENGTH_SHORT).show()
@@ -1281,12 +1798,12 @@ private fun MarketWatchStrip(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 4.dp)
+            .padding(top = 1.dp, bottom = 2.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 2.dp),
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1295,13 +1812,14 @@ private fun MarketWatchStrip(
                     imageVector = Icons.AutoMirrored.Filled.ShowChart,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = "Market Watch",
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 if (isRefreshing) {
                     Spacer(modifier = Modifier.width(6.dp))
@@ -1312,16 +1830,16 @@ private fun MarketWatchStrip(
                     )
                 }
             }
-            Text(
-                text = "All Markets ›",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onOpenAll)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            )
+            TextButton(
+                onClick = onOpenAll,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "All Markets ›",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
 
         if (quotes.isEmpty()) {
@@ -1330,7 +1848,7 @@ private fun MarketWatchStrip(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
                     .clickable(onClick = onOpenAll)
             )
         } else {
@@ -1338,56 +1856,54 @@ private fun MarketWatchStrip(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 quotes.forEach { quote ->
-                    val changeColor = if (quote.isPositive) {
-                        liveBadgeTextColor(darkTheme)
-                    } else {
-                        impactTextColor(ImpactLevel.HIGH, darkTheme)
-                    }
+                    val changeColor = marketDeltaColor(quote.isPositive, darkTheme)
                     val changeBg = if (quote.isPositive) {
                         LiveGreen.copy(alpha = 0.14f)
                     } else {
                         HighImpactColor.copy(alpha = 0.14f)
                     }
 
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                        modifier = Modifier.clickable(onClick = onOpenAll)
+                    LiquidGlassSurface(
+                        darkTheme = darkTheme,
+                        tier = LiquidGlassTier.PILL,
+                        shape = RoundedCornerShape(LiquidGlassTokens.CornerPill),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(LiquidGlassTokens.CornerPill))
+                            .clickable(onClick = onOpenAll)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = quote.displaySymbol,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Surface(color = changeBg, shape = RoundedCornerShape(4.dp)) {
-                                    Text(
-                                        text = formatChangePercent(quote.changePercent),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = changeColor,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = quote.displaySymbol,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                             Text(
                                 text = formatQuotePrice(quote),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                                ),
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            Surface(color = changeBg, shape = RoundedCornerShape(LiquidGlassTokens.CornerPill)) {
+                                Text(
+                                    text = formatChangePercent(quote.changePercent),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = changeColor,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1412,14 +1928,15 @@ private fun MarketWatchSheet(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp)
-            .padding(bottom = 24.dp)
+            .navigationBarsPadding()
+            .padding(bottom = 16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Market Watch",
                     style = MaterialTheme.typography.headlineSmall,
@@ -1441,6 +1958,8 @@ private fun MarketWatchSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 6.dp)
+                    .height(2.dp)
+                    .clip(CircleShape)
             )
         }
 
@@ -1448,20 +1967,34 @@ private fun MarketWatchSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(
+            LiquidGlassPill(
                 selected = selectedType == null,
                 onClick = { selectedType = null },
-                label = { Text("All (${quotes.size})") }
-            )
+                darkTheme = darkTheme
+            ) {
+                Text(
+                    text = "All (${quotes.size})",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                    ),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             MarketAssetType.entries.forEach { type ->
-                FilterChip(
+                LiquidGlassPill(
                     selected = selectedType == type,
                     onClick = { selectedType = if (selectedType == type) null else type },
-                    label = { Text(type.label) }
-                )
+                    darkTheme = darkTheme
+                ) {
+                    Text(
+                        text = type.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
 
@@ -1473,30 +2006,28 @@ private fun MarketWatchSheet(
                 modifier = Modifier.padding(vertical = 16.dp)
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 filtered.forEach { quote ->
-                    val changeColor = if (quote.isPositive) {
-                        liveBadgeTextColor(darkTheme)
-                    } else {
-                        impactTextColor(ImpactLevel.HIGH, darkTheme)
-                    }
+                    val changeColor = marketDeltaColor(quote.isPositive, darkTheme)
                     val changeBg = if (quote.isPositive) {
                         LiveGreen.copy(alpha = 0.14f)
                     } else {
                         HighImpactColor.copy(alpha = 0.14f)
                     }
 
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(12.dp),
+                    LiquidGlassSurface(
+                        darkTheme = darkTheme,
+                        tier = LiquidGlassTier.CARD,
+                        shape = RoundedCornerShape(LiquidGlassTokens.CornerControl),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(LiquidGlassTokens.CornerControl))
                             .clickable { onFilterNewsByAsset(quote.searchKeyword) }
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1509,8 +2040,8 @@ private fun MarketWatchSheet(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Surface(
-                                        color = MaterialTheme.colorScheme.surface,
-                                        shape = RoundedCornerShape(4.dp)
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(6.dp)
                                     ) {
                                         Text(
                                             text = quote.type.label,
@@ -1520,6 +2051,7 @@ private fun MarketWatchSheet(
                                         )
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = quote.name,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1530,14 +2062,19 @@ private fun MarketWatchSheet(
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
                                     text = formatQuotePrice(quote),
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                                    ),
                                     fontWeight = FontWeight.Bold
                                 )
-                                Surface(color = changeBg, shape = RoundedCornerShape(5.dp)) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Surface(color = changeBg, shape = RoundedCornerShape(6.dp)) {
                                     val sign = if (quote.isPositive) "+" else ""
                                     Text(
                                         text = "$sign${String.format(Locale.US, "%.2f", quote.changeAmount)} (${formatChangePercent(quote.changePercent)})",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFeatureSettings = LiquidGlassTokens.TabularNumerals
+                                        ),
                                         fontWeight = FontWeight.Bold,
                                         color = changeColor,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1569,4 +2106,25 @@ private fun formatChangePercent(pct: Double): String {
     val sign = if (pct >= 0.0) "+" else ""
     return "$sign${String.format(Locale.US, "%.2f", pct)}%"
 }
+
+@Composable
+private fun KeralaThumbnailImage(
+    url: String,
+    readerRepo: com.liveimpact.news.data.ArticleReaderRepository,
+    modifier: Modifier = Modifier
+) {
+    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url) {
+        bitmap = readerRepo.loadImage(url)
+    }
+    bitmap?.let { img ->
+        Image(
+            bitmap = img,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    }
+}
+
 

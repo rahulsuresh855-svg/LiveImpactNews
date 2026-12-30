@@ -163,7 +163,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun speakArticle(article: NewsArticle) {
-        val spokenText = "${article.impactLevel.label}. ${article.sourceName}. ${article.title}. ${article.summary}"
+        val isKerala = article.keralaCategory != null
+        if (isKerala) {
+            val mlLocale = Locale("ml", "IN")
+            val mlStatus = tts?.isLanguageAvailable(mlLocale) ?: TextToSpeech.LANG_NOT_SUPPORTED
+            if (mlStatus >= TextToSpeech.LANG_AVAILABLE) {
+                tts?.language = mlLocale
+            }
+        } else {
+            tts?.language = Locale.US
+        }
+        val spokenText = if (isKerala) {
+            "${article.sourceName}. ${article.title}. ${article.summary}"
+        } else {
+            "${article.impactLevel.label}. ${article.sourceName}. ${article.title}. ${article.summary}"
+        }
         tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, article.id)
     }
 

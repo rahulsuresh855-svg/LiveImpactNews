@@ -12,6 +12,7 @@ enum class NewsCategory(val label: String) {
     MARKETS("Markets"),
     TECH("Tech"),
     POLITICS("Politics"),
+    MALAYALAM("Malayalam News"),
     GENERAL("General")
 }
 
@@ -47,5 +48,7 @@ data class NewsArticle(
     val impactLevel: ImpactLevel,
     val impactScore: Int,
     val impactReason: String,
-    val isBookmarked: Boolean = false
+    val isBookmarked: Boolean = false,
+    val thumbnailUrl: String? = null,
+    val keralaCategory: KeralaNewsCategory? = null
 )

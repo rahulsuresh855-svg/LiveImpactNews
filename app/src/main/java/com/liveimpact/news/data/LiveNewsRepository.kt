@@ -134,9 +134,8 @@ class LiveNewsRepository(
             val preservedFromFailed = previousCached.filter {
                 failedSourceNames.contains(it.sourceName) || bookmarks.contains(it.id)
             }
-            val merged = (freshArticles + preservedFromFailed)
-                .distinctBy { it.id }
-                .distinctBy { it.title.lowercase().trim() }
+            val merged = com.liveimpact.news.domain.ArticleDeduplicator
+                .deduplicate(freshArticles + preservedFromFailed)
                 .sortedByDescending { it.publishedAtMillis }
                 .map { it.copy(isBookmarked = bookmarks.contains(it.id)) }
 

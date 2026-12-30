@@ -116,6 +116,8 @@ object RssNewsParser {
             nowMillis = nowMillis
         )
 
+        val thumbnailUrl = extractThumbnailUrl(element, rawSummary)
+
         return NewsArticle(
             id = stableId(link),
             title = cleanTitle,
@@ -126,8 +128,32 @@ object RssNewsParser {
             publishedAtMillis = publishedAt,
             impactLevel = impact.level,
             impactScore = impact.score,
-            impactReason = impact.reason
+            impactReason = impact.reason,
+            thumbnailUrl = thumbnailUrl
         )
+    }
+
+    private fun extractThumbnailUrl(parent: Element, rawSummary: String): String? {
+        val candidates = mutableListOf<String>()
+        for (tag in listOf("media:content", "media:thumbnail", "enclosure")) {
+            val nodes = parent.getElementsByTagName(tag)
+            for (i in 0 until nodes.length) {
+                val el = nodes.item(i) as? Element ?: continue
+                val type = el.getAttribute("type").trim().lowercase(Locale.ROOT)
+                if (tag == "enclosure" && type.isNotEmpty() && !type.startsWith("image/")) continue
+                val url = el.getAttribute("url").trim()
+                if (url.isNotBlank()) candidates.add(url)
+            }
+        }
+        if (candidates.isEmpty() && rawSummary.isNotBlank()) {
+            val imgMatch = Regex("<img[^>]+src\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+                .find(rawSummary)
+            imgMatch?.groupValues?.getOrNull(1)?.trim()?.let { candidates.add(it) }
+        }
+        return candidates.firstOrNull { candidate ->
+            val lower = candidate.lowercase(Locale.ROOT)
+            lower.startsWith("https://") && isSafeWebUrl(candidate)
+        }
     }
 
     private fun firstTagText(parent: Element, tagName: String): String {
